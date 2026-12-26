@@ -1,9 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, View } from 'react-native';
 
+import { CashFlowChart } from '@/components/cash-flow-chart';
+import { MoneyBar } from '@/components/charts';
 import PlaidLink from '@/components/plaid-link';
 import {
   Badge,
@@ -11,7 +11,6 @@ import {
   Card,
   Divider,
   ErrorText,
-  GradientCard,
   IconBubble,
   Input,
   MeterRow,
@@ -25,38 +24,30 @@ import {
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/lib/auth';
-import { confirmAction } from '@/lib/confirm';
 import { budgetCommission } from '@/lib/taxes';
 import {
   Category,
   detectRecurring,
   IncomeSource,
   resetCategoryBudget,
-  addPlanRule,
-  deletePlanRules,
-  deletePlanSaving,
-  savePlanSaving,
-  replacePlanRules,
-  savePlanRulesForBill,
   markBudgetHelpDone,
   saveCommissionEstimate,
-  setPlanMode,
   setCategoryBudgets,
   updateCategoryBudget,
 } from '@/lib/data';
-import { money, moneyWhole, monthShort, ordinal, shareLabel, shortDate, weekday } from '@/lib/format';
+import { money, moneyWhole, monthShort, ordinal, shortDate, weekday } from '@/lib/format';
 import {
   debtDetails,
   expenseBills,
   HouseholdData,
-  householdPlan,
-  incomeEdits,
-  planInputs,
+  monthlyCashFlow,
+  payPeriods,
   toBillSchedule,
   useHouseholdData,
 } from '@/lib/household-data';
 import {
   budgetHelpDue,
+  cashFlowHistory,
   categoryAverages,
   cutSuggestions,
   expenseBreakdown,
@@ -68,30 +59,25 @@ import {
 } from '@/lib/insights';
 import {
   addDays,
-  buildPaycheckPlan,
-  endOfMonth,
   monthlyAmount,
   paydays,
-  PlannedBill,
-  PlannedCheck,
-  startOfMonth,
   today,
 } from '@/lib/schedule';
 import { callFunction } from '@/lib/supabase';
 import { billEmoji, categoryEmoji } from '@/lib/visuals';
 
-type Section = 'plan' | 'bills' | 'income' | 'budget';
+type Section = 'month' | 'bills' | 'income' | 'budget';
 const SECTIONS: { value: Section; label: string }[] = [
-  { value: 'plan', label: 'Plan' },
+  { value: 'month', label: 'Month' },
   { value: 'bills', label: 'Bills' },
   { value: 'income', label: 'Income' },
-  { value: 'budget', label: 'Budget' },
+  { value: 'budget', label: 'Budgets' },
 ];
 
 export default function PlanScreen() {
   // Links can open a section directly, e.g. /plan?section=budget.
   const params = useLocalSearchParams<{ section?: string }>();
-  const [section, setSection] = useState<Section>('plan');
+  const [section, setSection] = useState<Section>('month');
   const { data, loading, error, reload } = useHouseholdData();
   useEffect(() => {
     const wanted = SECTIONS.find((x) => x.value === params.section);
@@ -101,11 +87,11 @@ export default function PlanScreen() {
   return (
     <Screen refreshing={loading} onRefresh={reload}>
       <T variant="title" style={{ marginTop: Spacing.sm }}>
-        Plan
+        Budget
       </T>
       <Segmented options={SECTIONS} value={section} onChange={setSection} />
       <ErrorText message={error} />
-      {section === 'plan' && <PaycheckPlanView data={data} goTo={setSection} reload={reload} />}
+      {section === 'month' && <MonthView data={data} />}
       {section === 'bills' && <BillsView data={data} reload={reload} />}
       {section === 'income' && <IncomeView data={data} reload={reload} />}
       {section === 'budget' && <BudgetView data={data} reload={reload} />}
@@ -114,726 +100,102 @@ export default function PlanScreen() {
 }
 
 // ---------------------------------------------------------------------------
-// Paycheck plan: bills, then the same savings and spending money every check
+// Month: where every dollar goes each month
 // ---------------------------------------------------------------------------
 
-function usePlan(data: HouseholdData, mode: 'even' | 'mine') {
-  return useMemo(() => householdPlan(data, mode), [data, mode]);
-}
-
-/** The automatic plan turned into "this bill → this check" choices, to start My plan from. */
-function rulesFromEvenPlan(data: HouseholdData) {
-  const { from, to, schedules, edits } = planInputs(data);
-  const even = buildPaycheckPlan(data.incomes, schedules, from, to, edits);
-  const best = new Map<string, { check: PlannedCheck; amount: number }>();
-  for (const check of even.checks) {
-    for (const b of check.bills) {
-      const prev = best.get(b.refId);
-      if (!prev || b.amount > prev.amount) best.set(b.refId, { check, amount: b.amount });
-    }
-  }
-  return [...best.entries()].map(([billId, { check }]) => {
-    const source = check.sources?.[0] ?? check.refId;
-    return { bill_id: billId, income_source_id: source, check_slot: check.slots?.[source] ?? null };
-  });
-}
-
-function PaycheckPlanView({
-  data,
-  goTo,
-  reload,
-}: {
-  data: HouseholdData;
-  goTo: (s: Section) => void;
-  reload: () => void;
-}) {
+export function MonthView({ data }: { data: HouseholdData }) {
   const c = useTheme();
-  const { household, refreshHousehold } = useAuth();
-  const mode = household?.plan_mode ?? 'even';
-  const p = usePlan(data, mode);
-  const [modeErr, setModeErr] = useState<string | null>(null);
-  const [addTo, setAddTo] = useState<PlannedCheck | null>(null);
-  const [saveFrom, setSaveFrom] = useState<PlannedCheck | null>(null);
-  // Hidden right away while a change saves, so nothing can be picked twice.
-  const [pending, setPending] = useState<Set<string>>(new Set());
-  const ruleBills = new Set(data.planRules.map((r) => r.bill_id));
-  useEffect(() => setPending(new Set()), [data.planRules]);
-
-  async function changeMode(next: 'even' | 'mine') {
-    if (!household || next === mode) return;
-    try {
-      // Starting My plan for the first time: begin from the automatic plan,
-      // so you only move what you want to change.
-      if (next === 'mine' && ruleBills.size === 0) await replacePlanRules(household.id, rulesFromEvenPlan(data));
-      await setPlanMode(household.id, next);
-      await refreshHousehold();
-      reload();
-      setModeErr(null);
-    } catch (e) {
-      setModeErr(e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  function resetMine() {
-    if (!household) return;
-    confirmAction(
-      'Start your plan over?',
-      'Your plan goes back to the automatic one, and you can move bills from there.',
-      'Start over',
-      async () => {
-        try {
-          await replacePlanRules(household.id, rulesFromEvenPlan(data));
-          reload();
-        } catch (e) {
-          setModeErr(e instanceof Error ? e.message : String(e));
-        }
-      },
-    );
-  }
-
-  /** Hides keys right away while a change saves (undone if it fails). */
-  async function whilePending(keys: string[], save: () => Promise<void>) {
-    setPending((s) => new Set([...s, ...keys]));
-    try {
-      await save();
-      reload();
-    } catch (e) {
-      setPending((s) => new Set([...s].filter((k) => !keys.includes(k))));
-      setModeErr(e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  /** Swipe: takes this piece of the bill off this check (other pieces stay). */
-  function removePiece(b: PlannedBill) {
-    if (!household) return;
-    const ids = b.ruleIds ?? [];
-    whilePending(ids.length ? ids : [b.refId], () =>
-      ids.length ? deletePlanRules(ids) : savePlanRulesForBill(household.id, b.refId, []),
-    );
-  }
-
-  /** Puts a bill on a check: the whole bill, or a share of it (1/2, 1/4). */
-  function addBill(check: PlannedCheck, billId: string, fraction: number | null) {
-    if (!household) return;
-    const source = check.sources?.[0] ?? check.refId;
-    whilePending([billId], () =>
-      addPlanRule(household.id, {
-        bill_id: billId,
-        income_source_id: source,
-        check_slot: check.slots?.[source] ?? null,
-        fraction,
-      }),
-    );
-  }
-
-  if (!data.incomes.length || !data.bills.length) {
-    return (
-      <Card>
-        <T variant="heading">Build your paycheck plan</T>
-        <T variant="muted">
-          Once your paychecks and fixed bills are in, the plan divides your bills across your paychecks so
-          every check keeps about the same amount. Paychecks are found automatically from your bank deposits.
-        </T>
-        {!data.incomes.length && <Button title="Add paychecks" onPress={() => goTo('income')} />}
-        {!data.bills.length && <Button title="Add bills" kind="secondary" onPress={() => goTo('bills')} />}
-      </Card>
-    );
-  }
-
-  const byMonth = new Map<string, PlannedCheck[]>();
-  for (const check of p.plan.checks) {
-    const key = startOfMonth(check.date);
-    byMonth.set(key, [...(byMonth.get(key) ?? []), check]);
-  }
-  const lefts = p.plan.checks.map((x) => x.leftover);
-  const minLeft = Math.min(...lefts);
-  const maxLeft = Math.max(...lefts);
-  const fixedTotal = p.plan.checks.reduce((s2, x) => s2 + x.billsTotal, 0);
-  // How much of each bill your plan already places (1 = all of it).
-  const billAmount = (id: string) => {
-    const b = p.fixed.find((x) => x.id === id);
-    return b ? toBillSchedule(b, data.liabilities).amount : 0;
-  };
-  const placedShare = new Map<string, number>();
-  for (const r of data.planRules) {
-    const amt = billAmount(r.bill_id);
-    const sh = r.fraction ?? (r.amount != null && amt > 0 ? Math.min(1, r.amount / amt) : 1);
-    placedShare.set(r.bill_id, Math.min(1, (placedShare.get(r.bill_id) ?? 0) + sh));
-  }
-  // Fixed bills you can still add to a check: some of the bill is left to
-  // place, and it isn't on this check already.
-  const choicesFor = (check: PlannedCheck) => {
-    const sources = check.sources ?? [check.refId];
-    const onThis = new Set(
-      data.planRules
-        .filter(
-          (r) =>
-            sources.includes(r.income_source_id) &&
-            (r.check_slot == null || r.check_slot === check.slots?.[r.income_source_id]),
-        )
-        .map((r) => r.bill_id),
-    );
-    return p.fixed
-      .filter((b) => !onThis.has(b.id) && !pending.has(b.id))
-      .map((b) => ({ bill: b, amount: billAmount(b.id), left: 1 - (placedShare.get(b.id) ?? 0) }))
-      .filter((x) => x.amount > 0 && x.left > 0.001)
-      .sort((a, b) => b.amount - a.amount);
-  };
-  const notPlanned = mode === 'mine' ? p.plan.unplanned.filter((u) => !pending.has(u.refId)) : [];
+  const { household } = useAuth();
+  const cf = monthlyCashFlow(data, household);
+  const now = new Date();
+  // Savings per month from your per-paycheck rule (paychecks per month from your schedule).
+  const periods = payPeriods(data, household, 8);
+  const days = periods.reduce((s2, x) => s2 + x.days, 0);
+  const checksPerMonth = days > 0 ? (periods.length * 30.44) / days : 0;
+  const savings =
+    household?.savings_percent != null
+      ? (cf.income * household.savings_percent) / 100
+      : household?.savings_per_check != null
+        ? household.savings_per_check * checksPerMonth
+        : 0;
+  const left = cf.net - savings;
+  const history = cashFlowHistory(data.flows, now, data.firstDate);
+  const fixedTop = cf.split.fixed.items.slice(0, 5);
+  const variableTop = cf.split.variable.items.slice(0, 5);
 
   return (
     <>
-      <Segmented
-        options={[
-          { value: 'even', label: '⚖️ Even (automatic)' },
-          { value: 'mine', label: '✋ My plan' },
-        ]}
-        value={mode}
-        onChange={changeMode}
-      />
-      <ErrorText message={modeErr} />
-
-      <GradientCard colors={c.gradPlan}>
-        <T color={c.heroMuted} style={styles.summaryLabel}>
-          {mode === 'mine' ? 'LEFT ON EACH CHECK AFTER BILLS & SAVINGS' : 'LEFT ON EACH CHECK AFTER FIXED BILLS'}
-        </T>
-        <T color={c.heroText} style={styles.summaryValue}>
-          {!lefts.length ? '—' : maxLeft - minLeft < 1 ? moneyWhole(maxLeft) : `${moneyWhole(minLeft)} – ${moneyWhole(maxLeft)}`}
-        </T>
-        <T color={c.heroMuted}>
-          {mode === 'even'
-            ? `Your fixed bills (${moneyWhole(fixedTotal)}) are divided across your ${p.plan.checks.length} checks so every check keeps the same amount. A bill is split between checks when needed, and always paid from checks that arrive before it's due.`
-            : `You choose which check pays each bill: all of it, half or a quarter. Swipe a bill left to take it off a check, tap ＋ Add bill to put one on, and ＋ Add savings to set aside a flat amount or a % of the check. Each stays on that check every month.`}
-        </T>
-      </GradientCard>
-
-      {mode === 'mine' && <Button title="Start my plan over" kind="secondary" onPress={resetMine} />}
-
-      {notPlanned.length > 0 && (
-        <Card style={{ backgroundColor: c.warningSoft, borderColor: c.warningSoft }}>
-          <T variant="heading">Not on a check yet</T>
-          <T variant="muted">
-            {notPlanned.length} fixed {notPlanned.length === 1 ? 'bill' : 'bills'} (
-            {money(notPlanned.reduce((s2, u) => s2 + u.amount, 0))}) {notPlanned.length === 1 ? "isn't" : "aren't"} in
-            your plan. Tap ＋ Add bill on a check to place {notPlanned.length === 1 ? 'it' : 'them'}.
-          </T>
-          <T variant="small">{notPlanned.map((u) => u.name).join(' · ')}</T>
-        </Card>
-      )}
-
-      {p.plan.smallIncome.length > 0 && (
+      <Card>
+        <T variant="heading">Where every dollar goes each month</T>
         <T variant="small">
-          Small deposits ({[...new Set(p.plan.smallIncome.map((x) => x.name))].join(', ')}) aren&apos;t used for bills.
+          {money(cf.income)} expected in
+          {cf.commission.net ? ` (incl. ${money(cf.commission.net)} commission, slow month)` : ''}
         </T>
-      )}
+        <MoneyBar
+          total={Math.max(cf.income, cf.expenses + savings)}
+          segments={[
+            { key: 'fixed', label: 'Fixed bills', value: cf.split.fixed.total, color: c.billColor },
+            { key: 'variable', label: 'Everyday spending', value: cf.split.variable.total, color: c.spend },
+            { key: 'save', label: 'Savings', value: savings, color: c.saveColor },
+            { key: 'left', label: left >= 0 ? 'Left over' : 'Short', value: Math.abs(left), color: left >= 0 ? c.track : c.negative },
+          ]}
+        />
+      </Card>
 
-      {p.plan.fromCash.length > 0 && (
-        <Card style={{ backgroundColor: c.warningSoft, borderColor: c.warningSoft }}>
-          <T variant="heading">Pay from cash on hand</T>
-          <T variant="muted">Due before your next paycheck arrives:</T>
-          {p.plan.fromCash.map((b) => (
-            <Row key={b.id} style={{ justifyContent: 'space-between' }}>
-              <T>
-                {b.name} <T variant="small">· due {shortDate(b.date)}</T>
-              </T>
-              <T variant="money">{money(b.amount)}</T>
-            </Row>
-          ))}
+      <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
+        <Stat
+          label="Fixed"
+          icon="🏠"
+          accent={c.billColor}
+          value={moneyWhole(cf.split.fixed.total)}
+          sub="per month"
+          onPress={() => router.push('/expenses/fixed')}
+        />
+        <Stat
+          label="Everyday"
+          icon="🛒"
+          accent={c.spend}
+          value={moneyWhole(cf.split.variable.total)}
+          sub="budgets & averages"
+          onPress={() => router.push('/expenses/variable')}
+        />
+      </Row>
+
+      <Card>
+        <T variant="heading">Biggest fixed bills</T>
+        {fixedTop.map((x) => (
+          <MeterRow
+            key={`${x.kind}:${x.id}`}
+            label={x.name}
+            value={x.monthly}
+            max={fixedTop[0]?.monthly ?? 1}
+            figure={money(x.monthly)}
+            color={c.billColor}
+          />
+        ))}
+        <T variant="heading" style={{ marginTop: Spacing.sm }}>
+          Biggest everyday spending
+        </T>
+        {variableTop.map((x) => (
+          <MeterRow
+            key={`${x.kind}:${x.id}`}
+            label={x.name}
+            value={x.monthly}
+            max={variableTop[0]?.monthly ?? 1}
+            figure={money(x.monthly)}
+            detail={x.budgeted ? 'your budget' : 'average'}
+            color={c.spend}
+          />
+        ))}
+      </Card>
+
+      {history.length > 0 && (
+        <Card>
+          <T variant="heading">Cash flow by month</T>
+          <CashFlowChart months={history} planNet={cf.net} />
         </Card>
       )}
-
-      {[...byMonth.entries()].map(([month, checks]) => (
-        <View key={month} style={{ gap: Spacing.md }}>
-          <SectionHeader
-            title={new Date(month + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
-          />
-          {checks.map((check) => (
-            <CheckCard
-              key={check.id}
-              check={check}
-              data={data}
-              editable={mode === 'mine'}
-              hidden={pending}
-              onRemove={removePiece}
-              onAdd={() => setAddTo(check)}
-              onSavings={() => setSaveFrom(check)}
-              onRemoveSavings={(id) => whilePending([id], () => deletePlanSaving(id))}
-            />
-          ))}
-        </View>
-      ))}
-
-      <AddBillSheet
-        check={addTo}
-        data={data}
-        available={addTo ? choicesFor(addTo) : []}
-        onPick={(billId, fraction) => addTo && addBill(addTo, billId, fraction)}
-        onClose={() => setAddTo(null)}
-      />
-      <SavingsSheet
-        check={saveFrom}
-        onSave={(value) => {
-          const check = saveFrom;
-          if (!check || !household) return;
-          const source = check.sources?.[0] ?? check.refId;
-          setSaveFrom(null);
-          whilePending([], () =>
-            savePlanSaving(household.id, {
-              income_source_id: source,
-              check_slot: check.slots?.[source] ?? null,
-              ...value,
-            }),
-          );
-        }}
-        onRemove={(id) => {
-          setSaveFrom(null);
-          whilePending([id], () => deletePlanSaving(id));
-        }}
-        onClose={() => setSaveFrom(null)}
-      />
     </>
-  );
-}
-
-function CheckCard({
-  check,
-  data,
-  editable,
-  hidden,
-  onRemove,
-  onAdd,
-  onSavings,
-  onRemoveSavings,
-}: {
-  check: PlannedCheck;
-  data: HouseholdData;
-  editable: boolean;
-  hidden: Set<string>;
-  onRemove: (bill: PlannedBill) => void;
-  onAdd: () => void;
-  onSavings: () => void;
-  onRemoveSavings: (id: string) => void;
-}) {
-  const c = useTheme();
-  // Hide a piece you just removed while it saves.
-  const bills = check.bills.filter((b) =>
-    b.ruleIds?.length ? !b.ruleIds.every((id) => hidden.has(id)) : !hidden.has(b.refId),
-  );
-  const billsTotal = bills.reduce((s2, b) => s2 + b.amount, 0);
-  const savings = (check.savings ?? []).filter((x) => !hidden.has(x.id));
-  const savingsTotal = savings.reduce((s2, x) => s2 + x.amount, 0);
-  const left = Math.round((check.amount - billsTotal - savingsTotal) * 100) / 100;
-  return (
-    <Card>
-      <Row style={{ justifyContent: 'space-between' }}>
-        <View style={{ flexShrink: 1 }}>
-          <T variant="heading" numberOfLines={2}>
-            {check.name}
-          </T>
-          <T variant="small">
-            {weekday(check.date)}, {shortDate(check.date)}
-            {(check.sources?.length ?? 1) > 1 ? ' · combined' : ''}
-            {check.edited ? ' · 💼 your amount' : ''}
-          </T>
-        </View>
-        <T variant="money" color={c.positive} style={{ fontSize: 17 }}>
-          +{money(check.amount)}
-        </T>
-      </Row>
-
-      {/* Fixed bills vs what's left */}
-      <View
-        style={styles.split}
-        accessibilityLabel={`Fixed bills ${money(billsTotal)}${savingsTotal ? `, savings ${money(savingsTotal)}` : ''}, left ${money(left)}`}>
-        {billsTotal > 0 && <View style={{ flex: billsTotal, backgroundColor: c.textMuted, height: '100%' }} />}
-        {savingsTotal > 0 && <View style={{ flex: savingsTotal, backgroundColor: c.saveColor, height: '100%' }} />}
-        {left > 0 && <View style={{ flex: left, backgroundColor: c.accent, height: '100%' }} />}
-      </View>
-
-      {left < 0 && (
-        <T variant="small" color={c.negative} style={{ fontWeight: '600' }}>
-          ⚠️ {money(-left)} short: the bills{savingsTotal ? ' and savings' : ''} here are more than this check.
-          {editable ? ' Swipe one off and add it to another check.' : ''}
-        </T>
-      )}
-
-      {bills.length === 0 && (
-        <T variant="muted">{editable ? 'No bills on this check yet.' : 'No fixed bills from this check.'}</T>
-      )}
-      <View style={{ gap: 2 }}>
-        {bills.map((b) => (
-          <PlanBillRow key={b.id} bill={b} data={data} editable={editable} onRemove={() => onRemove(b)} />
-        ))}
-      </View>
-
-      {savings.map((x) => (
-        <SavingsRow
-          key={x.id}
-          saving={x}
-          editable={editable}
-          onEdit={onSavings}
-          onRemove={() => onRemoveSavings(x.id)}
-        />
-      ))}
-
-      {editable && (
-        <Row style={{ gap: Spacing.sm }}>
-          <Pressable
-            onPress={onAdd}
-            accessibilityRole="button"
-            accessibilityLabel={`Add a bill to the ${shortDate(check.date)} check`}
-            style={({ pressed }) => [
-              styles.addButton,
-              { flex: 1, borderColor: c.primary, backgroundColor: pressed ? c.primarySoft : 'transparent' },
-            ]}>
-            <T color={c.primary} style={{ fontWeight: '700' }}>
-              ＋ Add bill
-            </T>
-          </Pressable>
-          <Pressable
-            onPress={onSavings}
-            accessibilityRole="button"
-            accessibilityLabel={`${savings.length ? 'Change' : 'Add'} savings from the ${shortDate(check.date)} check`}
-            style={({ pressed }) => [
-              styles.addButton,
-              { flex: 1, borderColor: c.saveColor, backgroundColor: pressed ? c.primarySoft : 'transparent' },
-            ]}>
-            <T color={c.saveColor} style={{ fontWeight: '700' }}>
-              {savings.length ? '✎ Savings' : '＋ Add savings'}
-            </T>
-          </Pressable>
-        </Row>
-      )}
-
-      <Divider />
-      <Row style={{ justifyContent: 'space-between' }}>
-        <T style={{ fontWeight: '700' }}>{savingsTotal ? 'Left after bills & savings' : 'Left after fixed bills'}</T>
-        <T variant="money" style={{ fontSize: 18 }} color={left < 0 ? c.negative : undefined}>
-          {money(left)}
-        </T>
-      </Row>
-    </Card>
-  );
-}
-
-/** What you save from a check. In My plan: tap to change, swipe left to remove. */
-function SavingsRow({
-  saving,
-  editable,
-  onEdit,
-  onRemove,
-}: {
-  saving: { id: string; amount: number; percent: number | null };
-  editable: boolean;
-  onEdit: () => void;
-  onRemove: () => void;
-}) {
-  const c = useTheme();
-  const row = (
-    <Pressable
-      disabled={!editable}
-      onPress={onEdit}
-      accessibilityRole={editable ? 'button' : undefined}
-      accessibilityLabel={`Savings ${money(saving.amount)}${editable ? '. Tap to change' : ''}`}
-      accessibilityActions={editable ? [{ name: 'delete', label: 'Remove savings' }] : undefined}
-      onAccessibilityAction={(e) => e.nativeEvent.actionName === 'delete' && onRemove()}
-      style={({ pressed }) => [styles.billRow, { backgroundColor: pressed ? c.cardAlt : c.card, borderRadius: Radius.md }]}>
-      <IconBubble emoji="💰" color={c.saveColor} size={36} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <T numberOfLines={1} style={{ fontWeight: '600' }}>
-          Savings
-        </T>
-        <T variant="small">{saving.percent != null ? `${saving.percent}% of this check` : 'Flat amount'}</T>
-      </View>
-      <T variant="money" color={c.saveColor}>
-        −{money(saving.amount)}
-      </T>
-      {editable && Platform.OS === 'web' && (
-        <Pressable
-          onPress={onRemove}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Remove savings from this check"
-          style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1, paddingHorizontal: 4 })}>
-          <T color={c.textMuted} style={{ fontSize: 16 }}>
-            ✕
-          </T>
-        </Pressable>
-      )}
-    </Pressable>
-  );
-  if (!editable || Platform.OS === 'web') return row;
-  return (
-    <Swipeable
-      friction={1.6}
-      rightThreshold={60}
-      overshootRight={false}
-      onSwipeableOpen={onRemove}
-      renderRightActions={() => (
-        <View style={[styles.removeAction, { backgroundColor: c.negative }]}>
-          <T color="#fff" style={{ fontWeight: '700' }}>
-            🗑 Remove
-          </T>
-        </View>
-      )}>
-      {row}
-    </Swipeable>
-  );
-}
-
-/** Set what you save from a check: a flat amount or a % of the check. */
-function SavingsSheet({
-  check,
-  onSave,
-  onRemove,
-  onClose,
-}: {
-  check: PlannedCheck | null;
-  onSave: (value: { amount: number | null; percent: number | null }) => void;
-  onRemove: (id: string) => void;
-  onClose: () => void;
-}) {
-  const c = useTheme();
-  const insets = useSafeAreaInsets();
-  const current = check?.savings?.[0];
-  const [kind, setKind] = useState<'flat' | 'percent'>('flat');
-  const [value, setValue] = useState('');
-  useEffect(() => {
-    if (!check) return;
-    setKind(current?.percent != null ? 'percent' : 'flat');
-    setValue(current ? String(current.percent ?? current.amount) : '');
-  }, [check, current]);
-
-  const n = Number(value.replace(/[^0-9.]/g, ''));
-  const valid = value.trim() !== '' && n > 0 && (kind === 'flat' ? n < 10000000 : n <= 100);
-  const preview = check && valid ? (kind === 'flat' ? n : Math.round(check.amount * n) / 100) : null;
-
-  return (
-    <Modal visible={!!check} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close">
-        <Pressable
-          onPress={() => {}}
-          style={[styles.sheet, { backgroundColor: c.card, paddingBottom: Spacing.lg + insets.bottom }]}>
-          <View style={[styles.grabber, { backgroundColor: c.border }]} />
-          <T variant="heading">💰 Savings from this check</T>
-          {check && (
-            <T variant="small">
-              {check.name} · {weekday(check.date)}, {shortDate(check.date)} · {money(check.amount)} (and this check every
-              month)
-            </T>
-          )}
-          <Segmented
-            options={[
-              { value: 'flat', label: '$ Flat amount' },
-              { value: 'percent', label: '% of check' },
-            ]}
-            value={kind}
-            onChange={(k) => {
-              setKind(k);
-              setValue('');
-            }}
-          />
-          <Input
-            value={value}
-            onChangeText={setValue}
-            keyboardType="decimal-pad"
-            placeholder={kind === 'flat' ? 'Amount, e.g. 250' : 'Percent, e.g. 10'}
-            accessibilityLabel={kind === 'flat' ? 'Savings amount in dollars' : 'Savings percent of the check'}
-          />
-          {preview != null && (
-            <T variant="small">
-              Saves {money(preview)} from this check
-              {kind === 'percent' ? ` (${n}% of ${money(check!.amount)})` : ''}.
-            </T>
-          )}
-          {kind === 'percent' && value.trim() !== '' && n > 100 && (
-            <T variant="small" color={c.negative}>
-              Enter 100% or less.
-            </T>
-          )}
-          <Button
-            title="Save"
-            disabled={!valid}
-            onPress={() => onSave(kind === 'flat' ? { amount: n, percent: null } : { amount: null, percent: n })}
-          />
-          {current && <Button title="Remove savings" kind="secondary" onPress={() => onRemove(current.id)} />}
-          <Button title="Cancel" kind="secondary" onPress={onClose} />
-        </Pressable>
-      </Pressable>
-    </Modal>
-  );
-}
-
-/** One bill on a check. In My plan: swipe left to take it off. */
-function PlanBillRow({
-  bill: b,
-  data,
-  editable,
-  onRemove,
-}: {
-  bill: PlannedBill;
-  data: HouseholdData;
-  editable: boolean;
-  onRemove: () => void;
-}) {
-  const c = useTheme();
-  const full = data.bills.find((x) => x.id === b.refId);
-  const emoji = full ? billEmoji(full, data.categories.find((x) => x.id === full.category_id)) : '🧾';
-  const piece = b.split ? shareLabel(b.amount / b.fullAmount) : null;
-  const row = (
-    <View
-      accessible
-      accessibilityLabel={`${b.name}, ${money(b.amount)}`}
-      accessibilityActions={editable ? [{ name: 'delete', label: 'Remove from this check' }] : undefined}
-      onAccessibilityAction={(e) => e.nativeEvent.actionName === 'delete' && onRemove()}
-      style={[styles.billRow, { backgroundColor: c.card, borderRadius: Radius.md }]}>
-      <IconBubble emoji={emoji} color={c.primary} size={36} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <T numberOfLines={1} style={{ fontWeight: '600' }}>
-          {b.name}
-        </T>
-        <T variant="small" numberOfLines={1}>
-          {b.split ? `${piece ? `${piece} of` : `${money(b.amount)} of`} ${money(b.fullAmount)} · ` : ''}due{' '}
-          {weekday(b.date).slice(0, 3)}{' '}
-          {shortDate(b.date)}
-        </T>
-      </View>
-      <T variant="money">−{money(b.amount)}</T>
-      {editable && Platform.OS === 'web' && (
-        // No swiping with a mouse: a small remove button instead.
-        <Pressable
-          onPress={onRemove}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={`Remove ${b.name} from this check`}
-          style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1, paddingHorizontal: 4 })}>
-          <T color={c.textMuted} style={{ fontSize: 16 }}>
-            ✕
-          </T>
-        </Pressable>
-      )}
-    </View>
-  );
-  if (!editable || Platform.OS === 'web') return row;
-  return (
-    <Swipeable
-      friction={1.6}
-      rightThreshold={60}
-      overshootRight={false}
-      // A quick swipe left takes the bill off this check.
-      onSwipeableOpen={onRemove}
-      renderRightActions={() => (
-        <View style={[styles.removeAction, { backgroundColor: c.negative }]}>
-          <T color="#fff" style={{ fontWeight: '700' }}>
-            🗑 Remove
-          </T>
-        </View>
-      )}>
-      {row}
-    </Swipeable>
-  );
-}
-
-/** Pick a fixed bill to put on a check: all of it, half or a quarter. A bill
- * that's fully placed disappears from the list. */
-function AddBillSheet({
-  check,
-  data,
-  available,
-  onPick,
-  onClose,
-}: {
-  check: PlannedCheck | null;
-  data: HouseholdData;
-  available: { bill: HouseholdData['bills'][number]; amount: number; left: number }[];
-  onPick: (billId: string, fraction: number | null) => void;
-  onClose: () => void;
-}) {
-  const c = useTheme();
-  const insets = useSafeAreaInsets();
-  return (
-    <Modal visible={!!check} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close">
-        <Pressable
-          onPress={() => {}}
-          style={[styles.sheet, { backgroundColor: c.card, paddingBottom: Spacing.lg + insets.bottom }]}>
-          <View style={[styles.grabber, { backgroundColor: c.border }]} />
-          <Row style={{ justifyContent: 'space-between' }}>
-            <View style={{ flexShrink: 1 }}>
-              <T variant="heading">Add a bill</T>
-              {check && (
-                <T variant="small">
-                  To {check.name} · {weekday(check.date)}, {shortDate(check.date)} (and this check every month)
-                </T>
-              )}
-            </View>
-            <Button title="Done" kind="secondary" onPress={onClose} />
-          </Row>
-          <T variant="small">Pay all of it from this check, or split it: ½ or ¼ (add the rest to other checks).</T>
-          {available.length === 0 ? (
-            <T variant="muted" style={{ paddingVertical: Spacing.lg }}>
-              Every fixed bill is already planned. Swipe one off a check to move it here.
-            </T>
-          ) : (
-            <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: Spacing.xs }}>
-              {available.map(({ bill, amount, left }) => {
-                const whole = left > 0.999;
-                const leftLabel = shareLabel(left) ?? `${Math.round(left * 100)}%`;
-                const choices: { label: string; fraction: number | null }[] = [
-                  // All of it, or the part that isn't on a check yet.
-                  { label: whole ? 'All' : `Rest (${leftLabel})`, fraction: whole ? null : Math.round(left * 10000) / 10000 },
-                  ...(left > 0.501 ? [{ label: '½', fraction: 0.5 }] : []),
-                  ...(left > 0.251 ? [{ label: '¼', fraction: 0.25 }] : []),
-                ];
-                return (
-                  <View key={bill.id} style={[styles.pickRow, { backgroundColor: c.cardAlt }]}>
-                    <IconBubble
-                      emoji={billEmoji(bill, data.categories.find((x) => x.id === bill.category_id))}
-                      color={c.primary}
-                    />
-                    <View style={{ flex: 1, minWidth: 0, gap: Spacing.xs }}>
-                      <View>
-                        <T numberOfLines={1} style={{ fontWeight: '600' }}>
-                          {bill.name}
-                        </T>
-                        <T variant="small">
-                          {money(amount)} · due the {ordinal(bill.due_day)}
-                          {whole ? '' : ` · ${leftLabel} not on a check yet`}
-                        </T>
-                      </View>
-                      <Row style={{ gap: Spacing.xs, flexWrap: 'wrap' }}>
-                        {choices.map((ch) => (
-                          <Pressable
-                            key={ch.label}
-                            onPress={() => onPick(bill.id, ch.fraction)}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Add ${ch.label === 'All' ? 'all of' : ch.label + ' of'} ${bill.name}: ${money(
-                              ch.fraction == null ? amount * left : amount * ch.fraction,
-                            )}`}
-                            style={({ pressed }) => [
-                              styles.shareChip,
-                              { borderColor: c.primary, backgroundColor: pressed ? c.primary : c.card },
-                            ]}>
-                            {({ pressed }) => (
-                              <T color={pressed ? c.primaryText : c.primary} style={{ fontWeight: '700', fontSize: 14 }}>
-                                ＋ {ch.label}{' '}
-                                <T color={pressed ? c.primaryText : c.textSecondary} style={{ fontSize: 13 }}>
-                                  {money(ch.fraction == null ? amount * left : amount * ch.fraction)}
-                                </T>
-                              </T>
-                            )}
-                          </Pressable>
-                        ))}
-                      </Row>
-                    </View>
-                  </View>
-                );
-              })}
-            </ScrollView>
-          )}
-        </Pressable>
-      </Pressable>
-    </Modal>
   );
 }
 
@@ -953,8 +315,8 @@ function BillsView({ data, reload }: { data: HouseholdData; reload: () => void }
       <Card>
         {rows.length === 0 && (
           <T variant="muted">
-            Add rent, utilities, insurance, subscriptions and loan payments. They feed your
-            paycheck plan.
+            Add rent, utilities, insurance, subscriptions and loan payments. Each shows up on the
+            paycheck that covers its due date.
           </T>
         )}
         {rows.map(({ bill, schedule, debt }, i) => (
@@ -1470,7 +832,7 @@ function BudgetView({ data, reload }: { data: HouseholdData; reload: () => void 
         <T variant="muted">
           {hasBills
             ? 'Planned from your bills. Average actual spending per month:'
-            : 'Add these as bills in the Bills tab so the paycheck plan can schedule them. Average spending per month:'}
+            : 'Add these as bills in Bills so each paycheck shows them on their due dates. Average spending per month:'}
         </T>
         {fixedCats
           .filter((cat) => (avg.get(cat.id) ?? 0) > 0)
@@ -1561,18 +923,6 @@ function BudgetInput({ cat, onSave }: { cat: Category; onSave: (cat: Category, v
 }
 
 const styles = StyleSheet.create({
-  summary: { borderRadius: Radius.lg + 4, padding: Spacing.xl, gap: Spacing.xs },
-  summaryLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
-  summaryValue: { fontSize: 34, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  split: { flexDirection: 'row', height: 10, borderRadius: 5, overflow: 'hidden', gap: 2 },
   track: { height: 8, borderRadius: 4 },
   savingsBox: { borderRadius: Radius.md, padding: Spacing.lg, gap: 2, alignItems: 'center' },
-  billRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.sm },
-  removeAction: { justifyContent: 'center', alignItems: 'flex-end', paddingHorizontal: Spacing.lg, borderRadius: Radius.md, minWidth: 110 },
-  addButton: { borderWidth: 1.5, borderStyle: 'dashed', borderRadius: Radius.md, paddingVertical: Spacing.md, alignItems: 'center' },
-  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)', justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: Radius.lg + 4, borderTopRightRadius: Radius.lg + 4, padding: Spacing.lg, gap: Spacing.sm, maxHeight: '80%', width: '100%', maxWidth: 760, alignSelf: 'center' },
-  grabber: { width: 40, height: 5, borderRadius: 3, alignSelf: 'center', marginBottom: Spacing.sm },
-  pickRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, borderRadius: Radius.md },
-  shareChip: { borderWidth: 1.5, borderRadius: Radius.pill, paddingHorizontal: Spacing.md, paddingVertical: 6 },
 });

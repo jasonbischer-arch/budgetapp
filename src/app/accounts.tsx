@@ -91,8 +91,6 @@ export default function Accounts() {
 
   return (
     <Screen refreshing={loading} onRefresh={reload}>
-      <T variant="title">Accounts</T>
-
       <Row style={{ gap: 12 }}>
         <View style={{ flex: 1 }}>
           <Button title="Connect a bank" onPress={() => startLink()} loading={busy === 'connect'} />

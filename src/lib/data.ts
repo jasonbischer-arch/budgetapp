@@ -344,6 +344,16 @@ export async function saveSavingsPerCheck(householdId: string, value: number | n
   unwrap(await supabase.from('households').update({ savings_per_check: value }).eq('id', householdId));
 }
 
+/** What you save from every paycheck: a % of it, or a flat amount (or nothing). */
+export async function saveSavingsRule(householdId: string, rule: { percent: number | null; flat: number | null }) {
+  unwrap(
+    await supabase
+      .from('households')
+      .update({ savings_percent: rule.percent, savings_per_check: rule.percent != null ? null : rule.flat })
+      .eq('id', householdId),
+  );
+}
+
 export async function rotateInviteCode(): Promise<string> {
   return unwrap(await supabase.rpc('rotate_invite_code')) as string;
 }
@@ -545,6 +555,31 @@ export async function fetchCategoryTransactions(opts: {
     flow: 'spending' | 'refund';
     account_id: string;
   }[];
+  return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
+}
+
+/** Spending, refunds and bill payments since a date (for pay periods), newest first. */
+export interface ActivityRow {
+  id: string;
+  date: string;
+  amount: number;
+  bill_id: string | null;
+  flow: string;
+  category_id: string | null;
+  description: string;
+  merchant: string | null;
+}
+
+export async function fetchActivitySince(from: string): Promise<ActivityRow[]> {
+  const rows = unwrap(
+    await supabase
+      .from('transaction_flows')
+      .select('id, date, amount, bill_id, flow, category_id, description, merchant')
+      .in('flow', ['spending', 'refund'])
+      .gte('date', from)
+      .order('date', { ascending: false })
+      .limit(3000),
+  ) as ActivityRow[];
   return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
 }
 

@@ -1,434 +1,390 @@
+// Today: what's safe to spend right now, where this paycheck is going, and
+// what's coming up. Everything is worked out per pay period (see
+// lib/periods.ts): bills by due date, savings, and spending money per day.
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import {
-  Badge,
-  Button,
-  Card,
-  Divider,
-  ErrorText,
-  GradientCard,
-  MeterRow,
-  Row,
-  Screen,
-  SectionHeader,
-  Segmented,
-  Stat,
-  T,
-} from '@/components/ui';
+import { Columns, Legend, MoneyBar, StackedColumns } from '@/components/charts';
+import { Badge, Button, Card, ErrorText, GradientCard, IconBubble, Row, Screen, SectionHeader, T } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/lib/auth';
-import { money, moneyWhole, shareLabel, shortDate, weekday } from '@/lib/format';
-import {
-  balances,
-  householdPlan,
-  incomingChecks,
-  monthlyCashFlow,
-  useHouseholdData,
-} from '@/lib/household-data';
-import { categoryEmoji } from '@/lib/visuals';
-import { CashFlowChart } from '@/components/cash-flow-chart';
-import {
-  cashFlowHistory,
-  budgetHelpDue,
-  cutSuggestions,
-  periodMonths,
-  spendingByCategory,
-  totalsFor,
-  trailingAverages,
-} from '@/lib/insights';
-
-type Period = '1' | '3' | '6' | '12';
-const PERIODS: { value: Period; label: string }[] = [
-  { value: '1', label: 'This month' },
-  { value: '3', label: '3 months' },
-  { value: '6', label: '6 months' },
-  { value: '12', label: '12 months' },
-];
+import { money, moneyWhole, shortDate, weekday } from '@/lib/format';
+import { balances, payPeriods, useHouseholdData } from '@/lib/household-data';
+import { budgetHelpDue, cutSuggestions } from '@/lib/insights';
+import type { PayPeriod, PeriodBill } from '@/lib/periods';
+import { addDays, daysBetween, today } from '@/lib/schedule';
+import { billEmoji, categoryEmoji } from '@/lib/visuals';
 
 function greeting() {
   const h = new Date().getHours();
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
-export default function Overview() {
+const dayLetter = (iso: string) => weekday(iso).slice(0, 1);
+
+export default function Today() {
   const c = useTheme();
   const { household } = useAuth();
   const { data, loading, error, reload } = useHouseholdData();
-  const [period, setPeriod] = useState<Period>('1');
+  const periods = useMemo(() => payPeriods(data, household, 6), [data, household]);
+  const cur = periods.find((p) => p.current) ?? null;
+  const [day, setDay] = useState<string | null>(null);
+  const { cash, cards } = balances(data.accounts);
 
-  const now = useMemo(() => new Date(), []);
-  const { cash, cards, cardAccounts } = balances(data.accounts);
-  const avg = trailingAverages(data.flows, now, data.firstDate);
-  // Income you can count on (paychecks + slow-month commission) vs your fixed
-  // and variable expenses: what's left each month.
-  const cf = monthlyCashFlow(data, household);
-  // Actual cash flow in past months (before following this budget).
-  const history = cashFlowHistory(data.flows, now, data.firstDate);
-  const { commission, split } = cf;
-  const expectedIncome = cf.income;
-
-  // Next paycheck: the same check, bills and leftover as Plan -> Plan.
-  const planMode = household?.plan_mode ?? 'even';
-  const next = useMemo(() => {
-    const { plan } = householdPlan(data, planMode);
-    const check = plan.checks[0];
-    if (!check) return null;
-    // The deposits on that payday (to edit an amount, e.g. commission).
-    const deposits = incomingChecks(data.incomes, data.expected, check.date, check.date).filter(
-      (x) => !check.sources || !x.sourceId || check.sources.includes(x.sourceId),
-    );
-    return { check, deposits };
-  }, [data, planMode]);
-
-  // Monthly budget check-in: the first week of each month, until you act.
-  const cuts = cutSuggestions(data.flows, data.categories, now, data.firstDate);
+  const cuts = cutSuggestions(data.flows, data.categories, new Date(), data.firstDate);
   const showCheckIn =
-    now.getDate() <= 7 &&
+    new Date().getDate() <= 7 &&
     budgetHelpDue(
       cuts,
       new Map(data.categories.map((k) => [k.id, k.monthly_budget])),
       household?.budget_help_month ?? null,
-      now,
+      new Date(),
     );
-  const cutSavings = cuts.reduce((s, x) => s + x.savings, 0);
 
-  const months = periodMonths(now, Number(period));
-  const totals = totalsFor(data.flows, months);
-  const catById = new Map(data.categories.map((x) => [x.id, x]));
-  const byCategory = spendingByCategory(data.flows, months);
-  const maxCat = byCategory[0]?.amount ?? 0;
-  const perMonth = Number(period) > 1;
-
-  const monthName = now.toLocaleDateString('en-US', { month: 'long' });
   const noAccounts = !loading && data.accounts.length === 0;
-  const noPlan = data.incomes.length === 0 && data.bills.length === 0;
+  const noPaychecks = !loading && data.incomes.length === 0;
 
   return (
     <Screen refreshing={loading} onRefresh={reload}>
-      <View style={{ gap: 2, marginTop: Spacing.sm }}>
-        <T variant="muted">{greeting()}</T>
-        <T variant="title">{household?.name ?? 'Overview'}</T>
-      </View>
+      <Row style={{ justifyContent: 'space-between', marginTop: Spacing.sm }}>
+        <View style={{ gap: 2, flexShrink: 1 }}>
+          <T variant="muted">{greeting()}</T>
+          <T variant="title" numberOfLines={1}>
+            {household?.name ?? 'Today'}
+          </T>
+        </View>
+        <Pressable
+          onPress={() => router.push('/accounts')}
+          accessibilityRole="button"
+          accessibilityLabel="Banks and accounts"
+          hitSlop={8}
+          style={({ pressed }) => [styles.pill, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
+          <T style={{ fontWeight: '600' }}>🏦 Banks</T>
+        </Pressable>
+      </Row>
       <ErrorText message={error} />
 
-      {noAccounts ? (
+      {noAccounts && (
         <Card>
           <T variant="heading">Connect your first bank</T>
           <T variant="muted">Link checking, savings and credit cards to start tracking.</T>
           <Button title="Connect a bank" onPress={() => router.push('/accounts')} />
         </Card>
-      ) : (
-        <GradientCard colors={c.gradMoney}>
-          <T color={c.heroMuted} style={styles.heroLabel}>
-            CASH IN CHECKING & SAVINGS
-          </T>
-          <T color={c.heroText} style={styles.heroValue} numberOfLines={1} adjustsFontSizeToFit>
-            {moneyWhole(cash)}
-          </T>
-          <View style={[styles.heroDivider, { backgroundColor: c.heroMuted }]} />
-          <Row style={{ justifyContent: 'space-between' }}>
-            <View>
-              <T color={c.heroMuted} style={styles.heroSmall}>
-                Card balances
-              </T>
-              <T color={c.heroText} style={styles.heroSub}>
-                {moneyWhole(cards)}
-              </T>
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              <T color={c.heroMuted} style={styles.heroSmall}>
-                After paying cards
-              </T>
-              <T color={c.heroText} style={styles.heroSub}>
-                {moneyWhole(cash - cards)}
-              </T>
-            </View>
-          </Row>
-          {cardAccounts.length > 0 && (
-            <View style={[styles.cardList, { borderColor: c.heroMuted }]}>
-              {cardAccounts.map((a) => (
-                <Row key={a.id} style={{ justifyContent: 'space-between' }}>
-                  <T color={c.heroMuted} style={styles.heroSmall} numberOfLines={1}>
-                    💳 {a.name}
-                    {a.last_four ? ` ••${a.last_four}` : ''}
-                  </T>
-                  <T color={c.heroText} style={[styles.heroSmall, { fontWeight: '700', fontVariant: ['tabular-nums'] }]}>
-                    {money(a.balance_ledger ?? 0)}
-                  </T>
-                </Row>
-              ))}
-            </View>
-          )}
-        </GradientCard>
       )}
+      {!noAccounts && noPaychecks && (
+        <Card>
+          <T variant="heading">Add your paychecks</T>
+          <T variant="muted">
+            Paychecks are found from your deposits after your bank syncs, or you can add them yourself. Then you&apos;ll
+            see what&apos;s safe to spend each day.
+          </T>
+          <Button title="Add paychecks" onPress={() => router.push({ pathname: '/plan', params: { section: 'income' } })} />
+        </Card>
+      )}
+
+      {cur && <SafeToSpend period={cur} />}
 
       {showCheckIn && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Monthly budget check-in: save about ${moneyWhole(cutSavings)} a month. Open`}
           onPress={() => router.push({ pathname: '/plan', params: { section: 'budget' } })}
           style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
           <Card style={{ backgroundColor: c.primarySoft, borderColor: c.primary }}>
             <T style={{ fontWeight: '700' }} color={c.primary}>
-              🗓️ Your {monthName} budget check-in is ready
-            </T>
-            <T variant="small">
-              {cuts.length} place{cuts.length === 1 ? '' : 's'} to cut could save about {moneyWhole(cutSavings)} a
-              month. Tap to review and set your budget ›
+              🗓️ Your monthly budget check-in is ready ›
             </T>
           </Card>
         </Pressable>
       )}
 
-      {/* Trailing 12-month averages */}
-      <SectionHeader title="Each month" />
-      <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
-        <Stat
-          label="Expected income"
-          icon="💰"
-          accent="#1BAF7A"
-          value={moneyWhole(expectedIncome)}
-          color={c.positive}
-          sub={commission.net ? `incl. ${moneyWhole(commission.net)} commission (slow month)` : 'from your paychecks'}
-          onPress={() => router.push({ pathname: '/plan', params: { section: 'income' } })}
-        />
-        <Stat label="Expenses" icon="🧾" accent="#EB6834" value={moneyWhole(cf.expenses)} sub="fixed + variable" />
-      </Row>
-      {avg.months > 0 && (
-        <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
-          <Stat
-            label="Fixed"
-            icon="📌"
-            accent="#6250D6"
-            value={moneyWhole(split.fixed.total)}
-            sub={`${split.fixed.items.length} expense${split.fixed.items.length === 1 ? '' : 's'} · tap to edit`}
-            onPress={() => router.push('/expenses/fixed')}
-          />
-          <Stat
-            label="Variable"
-            icon="🛒"
-            accent="#EDA100"
-            value={moneyWhole(split.variable.total)}
-            sub={`${split.variable.items.length} expense${split.variable.items.length === 1 ? '' : 's'} · tap to edit`}
-            onPress={() => router.push('/expenses/variable')}
-          />
-        </Row>
-      )}
-      <Card style={{ borderColor: cf.net >= 0 ? c.positive : c.negative }}>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <View>
-            <T variant="small">💵 Cash flow (left each month)</T>
-            <T variant="money" color={cf.net >= 0 ? c.positive : c.negative} style={{ fontSize: 26, fontWeight: '800' }}>
-              {cf.net >= 0 ? '+' : '−'}
-              {moneyWhole(Math.abs(cf.net))}
-            </T>
-          </View>
-          <T variant="small" style={{ textAlign: 'right' }}>
-            {moneyWhole(cf.net * 12)}
-            {'\n'}a year
-          </T>
-        </Row>
-        <T variant="small">
-          Expected income − fixed and variable expenses (your budgets where set, averages elsewhere).
-        </T>
-      </Card>
-      {/* Next paycheck (matches Plan -> Plan) */}
-      <SectionHeader
-        title={next ? `Next paycheck · ${weekday(next.check.date)}, ${shortDate(next.check.date)}` : 'Next paycheck'}
-        action={noPlan ? undefined : 'Plan'}
-        onAction={() => router.push('/plan')}
-      />
-      <Card>
-        {noPlan || !next ? (
-          <>
-            <T variant="heading">See your next paycheck</T>
-            <T variant="muted">
-              Add your paychecks and bills in Plan to see what&apos;s coming in on your next payday and which
-              bills it pays.
-            </T>
-            <Button title="Set up paychecks & bills" kind="secondary" onPress={() => router.push('/plan')} />
-          </>
-        ) : (
-          <>
-            <Row style={{ gap: Spacing.md }}>
-              <View style={{ flex: 1 }}>
-                <T variant="small">Incoming</T>
-                <T variant="money" color={c.positive} style={{ fontSize: 20 }}>
-                  {moneyWhole(next.check.amount)}
-                </T>
-              </View>
-              <View style={{ flex: 1 }}>
-                <T variant="small">Outgoing</T>
-                <T variant="money" style={{ fontSize: 20 }}>
-                  {moneyWhole(next.check.billsTotal + (next.check.savingsTotal ?? 0))}
-                </T>
-              </View>
-              <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                <T variant="small">Difference</T>
-                <T
-                  variant="money"
-                  color={next.check.leftover >= 0 ? c.positive : c.negative}
-                  style={{ fontSize: 20 }}>
-                  {moneyWhole(next.check.leftover)}
-                </T>
-              </View>
-            </Row>
-            <Divider />
-            {next.deposits.map((x) => (
-              <Pressable
-                key={x.key}
-                accessibilityRole="button"
-                accessibilityLabel={`${x.name}, ${money(x.amount)}. Edit amount`}
-                onPress={() =>
-                  router.push(
-                    x.expected
-                      ? { pathname: '/payday', params: { id: x.expected.id } }
-                      : {
-                          pathname: '/payday',
-                          params: { source: x.sourceId ?? '', date: x.date, name: x.name, scheduled: String(x.scheduled ?? '') },
-                        },
-                  )
-                }
-                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <Row style={{ gap: Spacing.xs, flexShrink: 1 }}>
-                    <T numberOfLines={1} style={{ flexShrink: 1 }}>
-                      {x.name}
-                    </T>
-                    {x.expected?.gross != null && <Badge text="commission" tone="primary" />}
-                    {x.expected && x.expected.gross == null && x.sourceId && <Badge text="edited" />}
-                  </Row>
-                  <T variant="money" color={c.positive}>
-                    +{money(x.amount)} <T variant="small">✎</T>
-                  </T>
-                </Row>
-              </Pressable>
-            ))}
-            {next.check.bills.length === 0 && <T variant="muted">No fixed bills from this check.</T>}
-            {next.check.bills.map((b) => {
-              const share = b.split ? shareLabel(b.amount / b.fullAmount) : null;
-              return (
-                <Row key={b.id} style={{ justifyContent: 'space-between', gap: Spacing.sm }}>
-                  <View style={{ flexShrink: 1 }}>
-                    <T numberOfLines={1}>{b.name}</T>
-                    <T variant="small">
-                      {b.split ? `${share ? `${share} of` : `${money(b.amount)} of`} ${money(b.fullAmount)} · ` : ''}due{' '}
-                      {shortDate(b.date)}
-                    </T>
-                  </View>
-                  <T variant="money">−{money(b.amount)}</T>
-                </Row>
-              );
-            })}
-            {(next.check.savings ?? []).map((x) => (
-              <Row key={x.id} style={{ justifyContent: 'space-between', gap: Spacing.sm }}>
-                <View style={{ flexShrink: 1 }}>
-                  <T numberOfLines={1}>💰 Savings</T>
-                  <T variant="small">{x.percent != null ? `${x.percent}% of this check` : 'Flat amount'}</T>
-                </View>
-                <T variant="money" color={c.saveColor}>
-                  −{money(x.amount)}
-                </T>
-              </Row>
-            ))}
-            <Button
-              title="＋ Add commission or other income"
-              kind="secondary"
-              onPress={() => router.push({ pathname: '/payday', params: { date: next.check.date } })}
-            />
-          </>
-        )}
-      </Card>
-
-      {history.length > 0 && (
+      {cur && (
         <>
-          <SectionHeader title="Cash flow by month" />
+          <SectionHeader
+            title={`This paycheck · ${weekday(cur.start).slice(0, 3)} ${shortDate(cur.start)}`}
+            action="All paychecks"
+            onAction={() => router.push('/paychecks')}
+          />
+          <WhereItGoes period={cur} />
+
+          <SectionHeader title="Spending each day" />
+          <DailySpending period={cur} selected={day} onSelect={(d) => setDay(d === day ? null : d)} data={data} />
+
+          <SectionHeader title={`Bills this paycheck (${cur.bills.length})`} />
+          <BillTimeline bills={cur.bills} data={data} />
+        </>
+      )}
+
+      {periods.length > 1 && (
+        <>
+          <SectionHeader title="Coming paychecks" action="Details" onAction={() => router.push('/paychecks')} />
           <Card>
-            <CashFlowChart months={history} planNet={cf.net} />
+            <StackedColumns
+              data={periods.map((p) => ({
+                key: p.start,
+                label: `${shortDate(p.start)}`,
+                top: `${moneyWhole(p.perDay)}/d`,
+                a11y: `${shortDate(p.start)}: ${money(p.income)} in, bills ${money(p.billsTotal)}, savings ${money(p.savings)}, ${money(p.toSpend)} to spend, ${money(p.perDay)} a day`,
+                parts: [
+                  { key: 'bills', value: p.billsTotal, color: c.billColor },
+                  { key: 'save', value: p.savings, color: c.saveColor },
+                  { key: 'aside', value: Math.max(0, -p.carry), color: c.textMuted },
+                  { key: 'spend', value: Math.max(0, p.toSpend), color: c.spend },
+                ],
+              }))}
+              onSelect={() => router.push('/paychecks')}
+            />
+            <Legend
+              items={[
+                { label: 'Bills', color: c.billColor },
+                { label: 'Savings', color: c.saveColor },
+                { label: 'Set aside for later bills', color: c.textMuted },
+                { label: 'Spending money', color: c.spend },
+              ]}
+            />
           </Card>
         </>
       )}
 
-      {/* Period totals and spending */}
-      <SectionHeader title="Income & spending" />
-      <Segmented options={PERIODS} value={period} onChange={setPeriod} />
-      <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
-        <Stat label="Income" icon="💰" accent="#1BAF7A" value={moneyWhole(totals.income)} color={c.positive} />
-        <Stat label="Spent" icon="💸" accent="#EB6834" value={moneyWhole(totals.spent)} />
-        <Stat
-          label="Net"
-          icon={totals.net >= 0 ? '📈' : '📉'}
-          accent={totals.net >= 0 ? '#2A78D6' : '#E34948'}
-          value={moneyWhole(totals.net)}
-          color={totals.net >= 0 ? c.positive : c.negative}
-        />
-      </Row>
-      {totals.saved > 0 && (
-        <Card style={{ padding: Spacing.md, backgroundColor: c.primarySoft, borderColor: c.primarySoft }}>
-          <T>
-            <T style={{ fontWeight: '700' }} color={c.primary}>
-              {moneyWhole(totals.saved)}
-            </T>{' '}
-            moved to savings & investments 🐷. That&apos;s not counted as spending.
-          </T>
-        </Card>
+      {!noAccounts && (
+        <>
+          <SectionHeader title="Balances" action="Accounts" onAction={() => router.push('/accounts')} />
+          <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
+            <Card style={{ flex: 1, gap: 2, padding: Spacing.md }}>
+              <T variant="small">💵 Checking & savings</T>
+              <T variant="money" style={{ fontSize: 20, fontWeight: '700' }}>
+                {moneyWhole(cash)}
+              </T>
+            </Card>
+            <Card style={{ flex: 1, gap: 2, padding: Spacing.md }}>
+              <T variant="small">💳 Owed on cards</T>
+              <T variant="money" style={{ fontSize: 20, fontWeight: '700' }}>
+                {moneyWhole(cards)}
+              </T>
+            </Card>
+          </Row>
+        </>
       )}
-
-      <Card>
-        <T variant="heading">Spending by category</T>
-        {byCategory.length === 0 && <T variant="muted">No spending in this period.</T>}
-        {byCategory.length > 0 && (
-          // Where the money went, at a glance: one block per category.
-          <View style={styles.mix} accessibilityLabel="Share of spending by category">
-            {byCategory.map(({ categoryId, amount }) => (
-              <View
-                key={categoryId ?? 'none'}
-                style={{ flex: amount, backgroundColor: (categoryId && catById.get(categoryId)?.color) || c.textMuted }}
-              />
-            ))}
-          </View>
-        )}
-        {byCategory.map(({ categoryId, amount }) => {
-          const cat = categoryId ? catById.get(categoryId) : undefined;
-          const months = Number(period);
-          const share = totals.spent > 0 ? Math.round((amount / totals.spent) * 100) : 0;
-          return (
-            <MeterRow
-              key={categoryId ?? 'none'}
-              onPress={() =>
-                router.push({ pathname: '/category/[id]', params: { id: categoryId ?? 'none', months: period } })
-              }
-              icon={categoryEmoji(cat)}
-              color={cat?.color ?? c.textMuted}
-              label={cat?.name ?? 'Uncategorized'}
-              value={amount}
-              max={maxCat}
-              figure={money(amount)}
-              limit={!perMonth ? cat?.monthly_budget : null}
-              detail={
-                perMonth
-                  ? `${money(amount / months)} / month · ${share}% of spending`
-                  : cat?.monthly_budget
-                    ? `${share}% of spending · budget ${moneyWhole(cat.monthly_budget)}`
-                    : `${share}% of spending`
-              }
-            />
-          );
-        })}
-      </Card>
     </Screen>
   );
 }
 
+/** The hero: safe to spend today, and what's left until payday. */
+export function SafeToSpend({ period: p }: { period: PayPeriod }) {
+  const c = useTheme();
+  const pr = p.progress!;
+  const over = pr.left < 0;
+  const payday = addDays(p.end, 1);
+  const used = p.toSpend > 0 ? Math.min(1, Math.max(0, pr.spent / p.toSpend)) : 1;
+  return (
+    <GradientCard colors={c.gradMoney}>
+      <T color={c.heroMuted} style={styles.heroLabel}>
+        SAFE TO SPEND TODAY
+      </T>
+      <Row style={{ alignItems: 'flex-end', gap: Spacing.sm }}>
+        <T color={c.heroText} style={styles.heroValue} numberOfLines={1} adjustsFontSizeToFit>
+          {moneyWhole(Math.max(0, pr.perDayLeft))}
+        </T>
+        <T color={c.heroMuted} style={{ fontSize: 16, marginBottom: 8 }}>
+          a day
+        </T>
+      </Row>
+      <T color={c.heroText} style={{ fontSize: 15 }}>
+        {over
+          ? `Over by ${money(-pr.left)} this pay period`
+          : `${money(pr.left)} left until payday ${weekday(payday).slice(0, 3)} ${shortDate(payday)} · ${pr.daysLeft} day${pr.daysLeft === 1 ? '' : 's'}`}
+      </T>
+      <View style={[styles.heroTrack, { backgroundColor: 'rgba(255,255,255,0.25)' }]}>
+        <View style={{ width: `${used * 100}%`, height: '100%', backgroundColor: c.heroText, borderRadius: 4 }} />
+      </View>
+      <Row style={{ justifyContent: 'space-between' }}>
+        <T color={c.heroMuted} style={{ fontSize: 13 }}>
+          Spent {money(pr.spent)}
+          {pr.spentToday > 0 ? ` (${money(pr.spentToday)} today)` : ''}
+        </T>
+        <T color={c.heroMuted} style={{ fontSize: 13 }}>
+          of {money(p.toSpend)}
+        </T>
+      </Row>
+    </GradientCard>
+  );
+}
+
+/** Where this paycheck goes: bills, savings, set aside, spent, left. */
+export function WhereItGoes({ period: p }: { period: PayPeriod }) {
+  const c = useTheme();
+  const pr = p.progress!;
+  return (
+    <Card>
+      <Row style={{ justifyContent: 'space-between' }}>
+        <View style={{ flexShrink: 1 }}>
+          <T variant="heading">{money(p.income)} coming in</T>
+          <T variant="small" numberOfLines={2}>
+            {p.deposits.map((d) => d.name).join(' + ')} · through {weekday(p.end).slice(0, 3)} {shortDate(p.end)} ({p.days}{' '}
+            days)
+          </T>
+        </View>
+      </Row>
+      <MoneyBar
+        total={p.income + Math.max(0, p.carry)}
+        segments={[
+          { key: 'bills', label: 'Bills due', value: p.billsTotal, color: c.billColor },
+          { key: 'save', label: 'Savings', value: p.savings, color: c.saveColor },
+          ...(p.carry < 0
+            ? [{ key: 'aside', label: 'Set aside for later bills', value: -p.carry, color: c.textMuted }]
+            : []),
+          { key: 'spent', label: 'Spent so far', value: pr.spent, color: c.spend },
+          { key: 'left', label: 'Left to spend', value: Math.max(0, pr.left), color: c.track, note: `${money(pr.perDayLeft)}/day` },
+        ]}
+      />
+      {p.carry > 0 && (
+        <T variant="small">
+          Includes {money(p.carry)} set aside from earlier paychecks for the bills due now.
+        </T>
+      )}
+    </Card>
+  );
+}
+
+/** Spending per day this pay period, against what you planned per day. */
+export function DailySpending({
+  period: p,
+  selected,
+  onSelect,
+  data,
+}: {
+  period: PayPeriod;
+  selected: string | null;
+  onSelect: (d: string) => void;
+  data: ReturnType<typeof useHouseholdData>['data'];
+}) {
+  const c = useTheme();
+  const t = today();
+  const daily = p.progress!.daily;
+  const catById = new Map(data.categories.map((x) => [x.id, x]));
+  const sel = selected ?? t;
+  const items = data.recent
+    .filter((a) => a.date === sel && !a.bill_id)
+    .sort((a, b) => a.amount - b.amount);
+  const selSpent = daily.find((d) => d.date === sel)?.spent ?? 0;
+  return (
+    <Card>
+      <Columns
+        data={daily.map((d) => ({
+          key: d.date,
+          label: d.date === t ? 'Today' : `${dayLetter(d.date)}${Number(d.date.slice(8))}`,
+          value: d.spent,
+          color: d.spent > p.perDay ? c.negative : c.spend,
+          faded: d.date > t,
+          a11y: `${weekday(d.date)} ${shortDate(d.date)}: ${money(d.spent)} spent`,
+        }))}
+        target={p.perDay}
+        selected={sel}
+        onSelect={onSelect}
+      />
+      <Legend
+        items={[
+          { label: 'Spent', color: c.spend },
+          { label: 'Over the day’s amount', color: c.negative },
+          { label: `Planned ${money(p.perDay)}/day`, color: c.text, dashed: true },
+        ]}
+      />
+      <View style={{ gap: 6 }}>
+        <Row style={{ justifyContent: 'space-between' }}>
+          <T style={{ fontWeight: '700' }}>
+            {sel === t ? 'Today' : `${weekday(sel)}, ${shortDate(sel)}`}
+          </T>
+          <T variant="money">{money(selSpent)}</T>
+        </Row>
+        {items.length === 0 && <T variant="small">{sel > t ? 'Still to come.' : 'Nothing spent.'}</T>}
+        {items.slice(0, 8).map((a) => {
+          const cat = a.category_id ? catById.get(a.category_id) : undefined;
+          return (
+            <Pressable
+              key={a.id}
+              onPress={() => router.push({ pathname: '/transaction/[id]', params: { id: a.id } })}
+              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
+                  <IconBubble emoji={categoryEmoji(cat)} color={cat?.color ?? c.textMuted} size={28} />
+                  <T numberOfLines={1} style={{ flexShrink: 1 }}>
+                    {a.merchant || a.description}
+                  </T>
+                </Row>
+                <T variant="money" color={a.amount > 0 ? c.positive : undefined}>
+                  {a.amount > 0 ? '+' : ''}
+                  {money(a.amount)}
+                </T>
+              </Row>
+            </Pressable>
+          );
+        })}
+      </View>
+    </Card>
+  );
+}
+
+/** Bills due this pay period, by date, with paid / due status. */
+export function BillTimeline({ bills, data }: { bills: PeriodBill[]; data: ReturnType<typeof useHouseholdData>['data'] }) {
+  const c = useTheme();
+  const t = today();
+  if (!bills.length) {
+    return (
+      <Card>
+        <T variant="muted">No bills due before your next payday. 🎉</T>
+      </Card>
+    );
+  }
+  return (
+    <Card style={{ gap: Spacing.sm }}>
+      {bills.map((b) => {
+        const full = data.bills.find((x) => x.id === b.billId);
+        const cat = full?.category_id ? data.categories.find((x) => x.id === full.category_id) : null;
+        const inDays = daysBetween(t, b.date);
+        const status = b.paid
+          ? { text: '✓ Paid', tone: 'primary' as const }
+          : inDays < 0
+            ? { text: `Was due ${shortDate(b.date)}`, tone: 'warning' as const }
+            : inDays === 0
+              ? { text: 'Due today', tone: 'warning' as const }
+              : { text: `In ${inDays} day${inDays === 1 ? '' : 's'}`, tone: 'neutral' as const };
+        return (
+          <Pressable
+            key={b.key}
+            onPress={() => router.push({ pathname: '/bill/[id]', params: { id: b.billId } })}
+            accessibilityRole="button"
+            accessibilityLabel={`${b.name}, ${money(b.amount)}, due ${weekday(b.date)} ${shortDate(b.date)}, ${status.text}`}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+            <Row style={{ gap: Spacing.md }}>
+              <View style={[styles.dateChip, { backgroundColor: b.paid ? c.primarySoft : c.track }]}>
+                <T variant="small" style={{ fontSize: 10, fontWeight: '700' }}>
+                  {weekday(b.date).slice(0, 3).toUpperCase()}
+                </T>
+                <T style={{ fontWeight: '800', fontSize: 17 }}>{Number(b.date.slice(8))}</T>
+              </View>
+              <IconBubble emoji={full ? billEmoji(full, cat) : '🧾'} color={c.billColor} size={32} />
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <T numberOfLines={1} style={{ fontWeight: '600', opacity: b.paid ? 0.6 : 1 }}>
+                  {b.name}
+                </T>
+                <Badge text={status.text} tone={status.tone} />
+              </View>
+              <T variant="money" style={{ opacity: b.paid ? 0.6 : 1 }}>
+                {money(b.amount)}
+              </T>
+            </Row>
+          </Pressable>
+        );
+      })}
+    </Card>
+  );
+}
+
 const styles = StyleSheet.create({
-  mix: { flexDirection: 'row', height: 12, borderRadius: 6, overflow: 'hidden', gap: 2 },
+  pill: { borderWidth: StyleSheet.hairlineWidth, borderRadius: Radius.pill, paddingHorizontal: 14, paddingVertical: 8 },
   heroLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
-  heroValue: { fontSize: 40, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  heroDivider: { height: StyleSheet.hairlineWidth, opacity: 0.4, marginVertical: Spacing.md },
-  heroSmall: { fontSize: 13 },
-  heroSub: { fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  cardList: { marginTop: Spacing.md, paddingTop: Spacing.md, borderTopWidth: StyleSheet.hairlineWidth, gap: 6 },
+  heroValue: { fontSize: 48, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  heroTrack: { height: 8, borderRadius: 4, overflow: 'hidden', marginTop: Spacing.sm },
+  dateChip: { width: 44, borderRadius: Radius.md, paddingVertical: 4, alignItems: 'center' },
 });

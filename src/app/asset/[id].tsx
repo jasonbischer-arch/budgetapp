@@ -343,7 +343,7 @@ export default function AssetEditor() {
           </View>
           {loanAccounts.length === 0 && debtBills.length === 0 && (
             <T variant="small">
-              No loans yet. Connect the lender, or add the loan as a debt in Plan → Bills.
+              No loans yet. Connect the lender, or add the loan as a debt in Budget → Bills.
             </T>
           )}
         </Card>

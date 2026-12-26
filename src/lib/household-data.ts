@@ -11,10 +11,8 @@ import {
   fetchIncomeSources,
   fetchLiabilities,
   fetchMonthlyFlows,
-  fetchPlanRules,
-  fetchPlanSavings,
-  PlanRuleRow,
-  PlanSavingRow,
+  ActivityRow,
+  fetchActivitySince,
   FlowRow,
   IncomeSource,
   Liability,
@@ -24,11 +22,10 @@ import {
 import { BillLike, expenseBreakdown, monthStart, trailingMonths } from './insights';
 import { currentBalance, payoff } from './debt';
 import { budgetCommission } from './taxes';
+import { buildPayPeriods, PayPeriod } from './periods';
 import {
   addDays,
   BillSchedule,
-  buildPaycheckPlan,
-  endOfMonth,
   IncomeEdit,
   monthlyAmount,
   paydays,
@@ -46,10 +43,8 @@ export interface HouseholdData {
   liabilities: Liability[];
   /** Commission/bonus amounts and extra income, today through next month. */
   expected: ExpectedIncome[];
-  /** Your own paycheck plan (which paycheck pays which bill). */
-  planRules: PlanRuleRow[];
-  /** What you save from each check in My plan. */
-  planSavings: PlanSavingRow[];
+  /** Spending, refunds and bill payments in the last ~2 months (pay periods). */
+  recent: ActivityRow[];
 }
 
 const EMPTY: HouseholdData = {
@@ -61,8 +56,7 @@ const EMPTY: HouseholdData = {
   bills: [],
   liabilities: [],
   expected: [],
-  planRules: [],
-  planSavings: [],
+  recent: [],
 };
 
 /** Everything the Overview and Plan tabs need, reloaded on focus. */
@@ -72,7 +66,7 @@ export function useHouseholdData() {
     // everything else instead of first; categories are only fetched again if
     // a budget actually changed.
     const budgets = refreshAutoBudgets().catch(() => 0);
-    const [accounts, firstCategories, flows, firstDate, incomes, bills, liabilities, expected, planRules, planSavings] = await Promise.all([
+    const [accounts, firstCategories, flows, firstDate, incomes, bills, liabilities, expected, recent] = await Promise.all([
       fetchAccounts(),
       fetchCategories(),
       fetchMonthlyFlows(monthStart(new Date(), -12)),
@@ -80,13 +74,12 @@ export function useHouseholdData() {
       fetchIncomeSources(),
       fetchBills(),
       fetchLiabilities(),
-      // Through next month: the paycheck plan looks that far ahead.
-      fetchExpectedIncome(today(), endOfMonth(addDays(endOfMonth(today()), 1))),
-      fetchPlanRules(),
-      fetchPlanSavings().catch(() => []),
+      // From the current pay period through the next few months.
+      fetchExpectedIncome(addDays(today(), -45), addDays(today(), 120)),
+      fetchActivitySince(addDays(today(), -60)),
     ]);
     const categories = (await budgets) > 0 ? await fetchCategories() : firstCategories;
-    return { accounts, categories, flows, firstDate, incomes, bills, liabilities, expected, planRules, planSavings };
+    return { accounts, categories, flows, firstDate, incomes, bills, liabilities, expected, recent };
   }, EMPTY, '', 'household');
 }
 
@@ -253,58 +246,28 @@ export function monthlyCashFlow(
 }
 
 // ---------------------------------------------------------------------------
-// Paycheck plan (Plan tab and the Overview's "Rest of this month")
+// Pay periods (Today and Paychecks tabs)
 // ---------------------------------------------------------------------------
 
-/** Inputs every plan shares: your paychecks, fixed bills and entered commission. */
-export function planInputs(data: HouseholdData) {
-  const from = today();
-  const to = endOfMonth(addDays(endOfMonth(from), 1)); // through end of next month
-  // Only your fixed expenses: the same bills as the Fixed list (credit card
-  // payments aren't included; the card's purchases are spending).
-  const fixedIds = new Set(
-    expenseBills(data.bills, data.accounts, data.liabilities)
-      .filter((b) => b.expense_type === 'fixed')
-      .map((b) => b.id),
-  );
-  const fixed = data.bills.filter((b) => fixedIds.has(b.id));
-  return {
-    from,
-    to,
-    fixed,
-    schedules: fixed.map((b) => toBillSchedule(b, data.liabilities)),
-    // Commission and other amounts you entered for upcoming paydays.
-    edits: incomeEdits(data.expected),
-  };
+/** The bills a paycheck covers: every expense bill (card payments aren't; their purchases are spending). */
+export function periodBills(data: HouseholdData) {
+  const ids = new Set(expenseBills(data.bills, data.accounts, data.liabilities).map((b) => b.id));
+  return data.bills.filter((b) => ids.has(b.id)).map((b) => toBillSchedule(b, data.liabilities));
 }
 
-/** Your paycheck plan: automatic (even), or My plan (only the bills you placed). */
-export function householdPlan(data: HouseholdData, mode: 'even' | 'mine') {
-  const { from, to, fixed, schedules, edits } = planInputs(data);
-  const rules =
-    mode === 'mine'
-      ? data.planRules.map((r) => ({
-          id: r.id,
-          billId: r.bill_id,
-          sourceId: r.income_source_id,
-          amount: r.amount,
-          slot: r.check_slot,
-          fraction: r.fraction,
-        }))
-      : [];
-  const savings =
-    mode === 'mine'
-      ? data.planSavings.map((sv) => ({
-          id: sv.id,
-          sourceId: sv.income_source_id,
-          slot: sv.check_slot,
-          amount: sv.amount,
-          percent: sv.percent,
-        }))
-      : [];
-  const plan = buildPaycheckPlan(data.incomes, schedules, from, to, edits, rules, {
-    onlyRules: mode === 'mine',
-    savings,
+/** Your pay periods from today: bills by due date, savings, and spending money per day. */
+export function payPeriods(
+  data: HouseholdData,
+  household: { savings_percent: number | null; savings_per_check: number | null } | null,
+  count = 6,
+): PayPeriod[] {
+  return buildPayPeriods({
+    incomes: data.incomes,
+    bills: periodBills(data),
+    edits: incomeEdits(data.expected),
+    savings: { percent: household?.savings_percent ?? null, flat: household?.savings_per_check ?? null },
+    today: today(),
+    count,
+    activity: data.recent,
   });
-  return { plan, fixed };
 }

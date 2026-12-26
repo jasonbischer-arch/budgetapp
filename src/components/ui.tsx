@@ -261,7 +261,7 @@ export function Badge({ text, tone = 'neutral' }: { text: string; tone?: 'neutra
   const bg = tone === 'primary' ? c.primarySoft : tone === 'warning' ? c.warningSoft : c.track;
   const fg = tone === 'primary' ? c.primary : tone === 'warning' ? c.warning : c.textSecondary;
   return (
-    <View style={{ backgroundColor: bg, borderRadius: Radius.pill, paddingHorizontal: 8, paddingVertical: 2 }}>
+    <View style={{ alignSelf: 'flex-start', backgroundColor: bg, borderRadius: Radius.pill, paddingHorizontal: 8, paddingVertical: 2 }}>
       <Text style={{ color: fg, fontSize: 11, fontWeight: '700' }}>{text}</Text>
     </View>
   );

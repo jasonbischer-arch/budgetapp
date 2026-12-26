@@ -8,8 +8,10 @@ export interface Household {
   id: string;
   name: string;
   invite_code: string;
-  /** Savings set aside from every paycheck; null = calculated automatically. */
+  /** Flat savings from every paycheck (used when savings_percent is empty). */
   savings_per_check: number | null;
+  /** Savings as a % of every paycheck. */
+  savings_percent: number | null;
   /** 2-letter state for take-home estimates. */
   tax_state: string | null;
   /** Pre-tax retirement % taken from commission. */
@@ -47,7 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // RLS returns only the household this user belongs to.
     const { data } = await supabase
       .from('households')
-      .select('id, name, invite_code, savings_per_check, tax_state, retirement_pct, budget_help_month, plan_mode, commission_low, commission_high')
+      .select('id, name, invite_code, savings_per_check, savings_percent, tax_state, retirement_pct, budget_help_month, plan_mode, commission_low, commission_high')
       .maybeSingle();
     const h = data as Household | null;
     setHousehold(
@@ -55,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ? {
             ...h,
             savings_per_check: h.savings_per_check == null ? null : Number(h.savings_per_check),
+            savings_percent: h.savings_percent == null ? null : Number(h.savings_percent),
             retirement_pct: Number(h.retirement_pct ?? 0),
             commission_low: h.commission_low == null ? null : Number(h.commission_low),
             commission_high: h.commission_high == null ? null : Number(h.commission_high),

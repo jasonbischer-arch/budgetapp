@@ -26,6 +26,9 @@ export const Colors = {
     // (paycheck split: save / spend).
     accent: '#2A78D6',
     saveColor: '#1BAF7A',
+    // Where a paycheck goes: bills, savings, spent (left = the empty track).
+    billColor: '#2A78D6',
+    spend: '#E0661F',
     track: '#E3E8E7',
     positive: '#15803D',
     negative: '#B91C1C',
@@ -53,6 +56,8 @@ export const Colors = {
     bar: '#2BB5A4',
     accent: '#3987E5',
     saveColor: '#199E70',
+    billColor: '#3987E5',
+    spend: '#F08A4B',
     track: '#22302E',
     positive: '#4ADE80',
     negative: '#F87171',

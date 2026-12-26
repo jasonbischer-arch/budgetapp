@@ -79,7 +79,7 @@ export default function ExpensesSheet() {
       `Remove ${bill.name}?`,
       bill.detection_key
         ? 'It was found in your bank activity; it won’t be added back.'
-        : 'It will be removed from your bills and paycheck plan.',
+        : 'It will be removed from your bills and paychecks.',
       'Remove',
       () => run(`remove:${bill.id}`, () => deleteBill(bill)),
     );
