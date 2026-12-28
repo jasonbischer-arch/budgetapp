@@ -1,8 +1,8 @@
 // Home: balances, what you can spend per day until payday, recent
 // transactions, this month's spending vs budget, upcoming bills and goals.
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
 
 import { MoneyBar } from '@/components/charts';
 import {
@@ -70,6 +70,23 @@ export default function Home() {
     '',
     'home',
   );
+  // Banks sync every hour: while Home is open, pick up new balances and
+  // transactions every 15 minutes, and whenever you come back to the app.
+  const reloadAll = useRef(() => {});
+  reloadAll.current = () => {
+    reload();
+    extra.reload();
+  };
+  useEffect(() => {
+    const timer = setInterval(() => reloadAll.current(), 15 * 60_000);
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') reloadAll.current();
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, []);
   return (
     <HomeView
       data={data}
@@ -123,7 +140,9 @@ export function HomeView({
   // Bills (not card payments: card purchases already count as spending).
   const billSchedules = useMemo(() => {
     const ids = new Set(expenseBills(data.bills, data.accounts, data.liabilities).map((b) => b.id));
-    return data.bills.filter((b) => ids.has(b.id) && isRecurringBill(b)).map((b) => toBillSchedule(b, data.liabilities));
+    return data.bills
+      .filter((b) => ids.has(b.id) && isRecurringBill(b))
+      .map((b) => toBillSchedule(b, data.liabilities));
   }, [data.bills, data.accounts, data.liabilities]);
   // A bill is paid for this cycle if a payment for it came in the 10 days before it's due.
   const paidFor = (billId: string, due: string) =>
@@ -245,12 +264,12 @@ export function HomeView({
             <CheckingRoles checking={checking} all={data.accounts} onChange={reload} />
 
             {/* Spend per day */}
-            <Card style={{ borderColor: c.spend, borderWidth: 1.5 }}>
+            <Card style={{ borderColor: c.primary, borderWidth: 1.5 }}>
               <T variant="small" style={{ fontWeight: '700', letterSpacing: 0.6 }}>
                 YOU CAN SPEND
               </T>
               <Row style={{ alignItems: 'flex-end', gap: Spacing.sm }}>
-                <T variant="money" color={c.spend} style={{ fontSize: 40, fontWeight: '800' }}>
+                <T variant="money" color={c.primary} style={{ fontSize: 40, fontWeight: '800' }}>
                   {moneyWhole(power.perDay)}
                 </T>
                 <T variant="muted" style={{ marginBottom: 8 }}>
@@ -271,7 +290,7 @@ export function HomeView({
                     key: 'spend',
                     label: 'To spend',
                     value: Math.max(0, power.toSpend),
-                    color: c.spend,
+                    color: c.primary,
                     note: `${money(power.perDay)}/day`,
                   },
                 ]}
