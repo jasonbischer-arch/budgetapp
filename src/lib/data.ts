@@ -49,6 +49,8 @@ export interface Category {
   provider_categories: string[];
   /** Emoji you picked (otherwise one is chosen from the bank category). */
   icon: string | null;
+  /** false: turned off; its transactions count as neither income nor spending. */
+  counted: boolean;
 }
 
 /** Built-in categories are matched to the bank's categories; yours aren't. */
@@ -362,6 +364,12 @@ export async function applyCategoryRule(transactionId: string, categoryId: strin
 
 export async function deleteCategoryRule(householdId: string, payeeKey: string) {
   unwrap(await supabase.rpc('delete_category_rule', { p_household: householdId, p_payee_key: payeeKey }));
+  clearQueryCache();
+}
+
+/** Turns a whole category on or off for income, spending, charts and budgets. */
+export async function setCategoryCounted(id: string, counted: boolean) {
+  unwrap(await supabase.from('categories').update({ counted }).eq('id', id));
   clearQueryCache();
 }
 
@@ -712,6 +720,7 @@ export interface FlowTxn {
   merchant: string | null;
   description: string;
   bill_id: string | null;
+  category_detailed: string | null;
 }
 
 /** Every counted transaction since a date (paged: the API returns 1,000 rows at a time). */
@@ -721,7 +730,7 @@ export async function fetchFlowTxns(from: string): Promise<FlowTxn[]> {
     const rows = unwrap(
       await supabase
         .from('transaction_flows')
-        .select('id, date, month, amount, flow, category_id, account_id, merchant, description, bill_id')
+        .select('id, date, month, amount, flow, category_id, account_id, merchant, description, bill_id, category_detailed')
         .in('flow', ['income', 'spending', 'refund', 'saved'])
         .gte('date', from)
         .order('date', { ascending: false })

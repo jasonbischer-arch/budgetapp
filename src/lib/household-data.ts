@@ -23,15 +23,7 @@ import { BillLike, expenseBreakdown, monthStart, trailingMonths } from './insigh
 import { currentBalance, payoff } from './debt';
 import { budgetCommission } from './taxes';
 import { buildPayPeriods, PayPeriod } from './periods';
-import {
-  addDays,
-  BillSchedule,
-  IncomeEdit,
-  monthlyAmount,
-  paydays,
-  PaySchedule,
-  today,
-} from './schedule';
+import { addDays, BillSchedule, IncomeEdit, monthlyAmount, paydays, PaySchedule, today } from './schedule';
 
 export interface HouseholdData {
   accounts: Account[];
@@ -61,26 +53,43 @@ const EMPTY: HouseholdData = {
 
 /** Everything the Overview and Plan tabs need, reloaded on focus. */
 export function useHouseholdData() {
-  return useQuery<HouseholdData>(async () => {
-    // Keep automatic budgets at the latest 12-month average. It runs alongside
-    // everything else instead of first; categories are only fetched again if
-    // a budget actually changed.
-    const budgets = refreshAutoBudgets().catch(() => 0);
-    const [accounts, firstCategories, flows, firstDate, incomes, bills, liabilities, expected, recent] = await Promise.all([
-      fetchAccounts(),
-      fetchCategories(),
-      fetchMonthlyFlows(monthStart(new Date(), -12)),
-      fetchFirstTransactionDate(),
-      fetchIncomeSources(),
-      fetchBills(),
-      fetchLiabilities(),
-      // From the current pay period through the next few months.
-      fetchExpectedIncome(addDays(today(), -45), addDays(today(), 120)),
-      fetchActivitySince(addDays(today(), -60)),
-    ]);
-    const categories = (await budgets) > 0 ? await fetchCategories() : firstCategories;
-    return { accounts, categories, flows, firstDate, incomes, bills, liabilities, expected, recent };
-  }, EMPTY, '', 'household');
+  return useQuery<HouseholdData>(
+    async () => {
+      // Keep automatic budgets at the latest 12-month average. It runs alongside
+      // everything else instead of first; categories are only fetched again if
+      // a budget actually changed.
+      const budgets = refreshAutoBudgets().catch(() => 0);
+      const [accounts, firstCategories, flows, firstDate, incomes, bills, liabilities, expected, recent] =
+        await Promise.all([
+          fetchAccounts(),
+          fetchCategories(),
+          fetchMonthlyFlows(monthStart(new Date(), -12)),
+          fetchFirstTransactionDate(),
+          fetchIncomeSources(),
+          fetchBills(),
+          fetchLiabilities(),
+          // From the current pay period through the next few months.
+          fetchExpectedIncome(addDays(today(), -45), addDays(today(), 120)),
+          fetchActivitySince(addDays(today(), -60)),
+        ]);
+      const categories = (await budgets) > 0 ? await fetchCategories() : firstCategories;
+      // Turned-off categories don't count anywhere, so they get no budget either.
+      return {
+        accounts,
+        categories: categories.filter((k) => k.counted !== false),
+        flows,
+        firstDate,
+        incomes,
+        bills,
+        liabilities,
+        expected,
+        recent,
+      };
+    },
+    EMPTY,
+    '',
+    'household',
+  );
 }
 
 /** Cash in checking/savings and what's owed on cards (visible accounts). */
@@ -181,7 +190,15 @@ export function incomingChecks(
   }
   for (const e of expected) {
     if (used.has(e.id) || e.pay_date < from || e.pay_date > to) continue;
-    out.push({ key: e.id, name: e.name, date: e.pay_date, amount: e.amount, sourceId: null, expected: e, scheduled: null });
+    out.push({
+      key: e.id,
+      name: e.name,
+      date: e.pay_date,
+      amount: e.amount,
+      sourceId: null,
+      expected: e,
+      scheduled: null,
+    });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }

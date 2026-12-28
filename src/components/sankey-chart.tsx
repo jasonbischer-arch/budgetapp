@@ -1,6 +1,6 @@
 // Sankey ("money flow") chart: where money came from, and the categories it
-// went to, as ribbons whose thickness is the amount. Tap a box to highlight
-// its flows. Scrolls sideways on a phone so labels stay readable.
+// went to, as ribbons whose thickness is the amount. Tap a box to list
+// its transactions. Scrolls sideways on a phone so labels stay readable.
 import { useState } from 'react';
 import { LayoutChangeEvent, ScrollView, View } from 'react-native';
 import Svg, { Defs, G, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
@@ -18,6 +18,8 @@ export function SankeyChart({
   links,
   total,
   height,
+  onSelect,
+  selected: controlled,
 }: {
   nodes: SankeyNode[];
   links: SankeyLink[];
@@ -25,10 +27,18 @@ export function SankeyChart({
   total: number;
   /** Defaults to enough room for a label on every box in the busiest column. */
   height?: number;
+  /** Called with the tapped box's id (null when it's tapped again to clear). */
+  onSelect?: (id: string | null) => void;
+  /** The highlighted box, when the parent keeps track of it. */
+  selected?: string | null;
 }) {
   const c = useTheme();
   const [boxWidth, setBoxWidth] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [own, setOwn] = useState<string | null>(null);
+  const picked = controlled === undefined ? own : controlled;
+  // A box that's gone (filters changed) isn't highlighted.
+  const selected = picked && nodes.some((n) => n.id === picked) ? picked : null;
+  const setSelected = setOwn;
   const width = Math.max(MIN_WIDTH, boxWidth);
   const busiest = Math.max(1, ...[0, 1, 2, 3, 4].map((col) => nodes.filter((n) => n.column === col).length));
   const h = height ?? Math.max(440, busiest * 62);
@@ -62,7 +72,14 @@ export function SankeyChart({
         const dim =
           selected && selected !== n.id && !L.links.some((l) => touches(l) && (l.source === n.id || l.target === n.id));
         return (
-          <G key={n.id} opacity={dim ? 0.35 : 1} onPress={() => setSelected(selected === n.id ? null : n.id)}>
+          <G
+            key={n.id}
+            opacity={dim ? 0.35 : 1}
+            onPress={() => {
+              const next = selected === n.id ? null : n.id;
+              setSelected(next);
+              onSelect?.(next);
+            }}>
             <Rect x={n.x} y={n.y} width={L.nodeWidth} height={Math.max(2, n.height)} rx={3} fill={n.color} />
             {show && (
               <>
@@ -101,7 +118,7 @@ export function SankeyChart({
       <T variant="small">
         {sel
           ? `${sel.label}: ${money(sel.value)} (${pct(sel.value)}). Tap it again to show everything.`
-          : `Tap a box to highlight where its money came from and went.${boxWidth > 0 && boxWidth < MIN_WIDTH ? ' Swipe sideways to see it all →' : ''}`}
+          : `Tap a box to see its transactions and recategorize them.${boxWidth > 0 && boxWidth < MIN_WIDTH ? ' Swipe sideways to see it all →' : ''}`}
       </T>
       {boxWidth >= MIN_WIDTH ? (
         chart

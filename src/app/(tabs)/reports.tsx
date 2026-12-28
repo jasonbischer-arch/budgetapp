@@ -39,6 +39,22 @@ const RANGES: { value: Range; label: string }[] = [
   { value: '12', label: '12 months' },
 ];
 
+/** The bank's "Loans" category, split by what the loan is for. */
+const LOANS: Record<string, { label: string; color: string }> = {
+  MORTGAGE_PAYMENT: { label: '🏠 Home (mortgage)', color: '#0284C7' },
+  CAR_PAYMENT: { label: '🚗 Auto loan', color: '#F59E0B' },
+  STUDENT_LOAN_PAYMENT: { label: '🎓 Student loans', color: '#8B5CF6' },
+  BNPL: { label: '🛋️ Pay later (Klarna…)', color: '#EC4899' },
+  CREDIT_CARD_PAYMENT: { label: '💳 Credit card', color: '#64748B' },
+};
+function loanKind(t: FlowTxn, k: { provider_categories: string[] } | undefined) {
+  const d = t.category_detailed ?? '';
+  // Only while it's still in the bank's Loans category (not one you picked).
+  if (!d.startsWith('LOAN_PAYMENTS_') || !k?.provider_categories?.includes('LOAN_PAYMENTS')) return null;
+  const key = d.slice('LOAN_PAYMENTS_'.length);
+  return { key, ...(LOANS[key] ?? { label: '🏦 Other loans', color: '#475569' }) };
+}
+
 /** Who paid / where it went, without bank filler. */
 const place = (t: FlowTxn) => (t.merchant?.trim() || t.description).replace(/\s+/g, ' ').slice(0, 40);
 
@@ -152,6 +168,8 @@ export default function Reports() {
   const flow = useMemo(() => {
     const nodes: SankeyNode[] = [];
     const links: SankeyLink[] = [];
+    // The transactions behind each box, for tapping into it.
+    const members = new Map<string, FlowTxn[]>();
     // Paychecks (one per employer) and everything else as "Other income".
     const payers = new Map<string, string>();
     // Real paychecks only: a small side deposit (e.g. Square) is "Other income".
@@ -173,7 +191,15 @@ export default function Reports() {
     inBy.forEach((x, i) => {
       nodes.push({ id: `in:${x.k}`, label: `💼 ${x.k}`, column: 0, color: srcColors[i % srcColors.length] });
       links.push({ source: `in:${x.k}`, target: 'income', value: x.v });
+      members.set(
+        `in:${x.k}`,
+        income.filter((t) => paycheckOf(t) === x.k),
+      );
     });
+    members.set(
+      'in:other',
+      income.filter((t) => !paycheckOf(t)),
+    );
     if (otherIn > 0) {
       nodes.push({ id: 'in:other', label: '💵 Other income', column: 0, color: '#94A3B8' });
       links.push({ source: 'in:other', target: 'income', value: otherIn });
@@ -190,32 +216,66 @@ export default function Reports() {
     }
     nodes.push({ id: 'fixed', label: 'Bills & fixed', column: 2, color: c.billColor });
     nodes.push({ id: 'everyday', label: 'Everyday spending', column: 2, color: c.spend });
-    const cats = byCategory.filter((x) => x.amount > 0).sort((a, b) => b.amount - a.amount);
-    const group = (k: string) => (k !== 'none' && catById.get(k)?.expense_type === 'fixed' ? 'fixed' : 'everyday');
+    members.set('income', income);
+    // Each spending transaction goes in one box. The bank's "Loans" category is
+    // split by what the loan is for (home, auto, school...).
+    const buckets = new Map<string, { label: string; color: string; group: 'fixed' | 'everyday'; txns: FlowTxn[] }>();
+    for (const t of spending) {
+      const k = t.category_id ? catById.get(t.category_id) : undefined;
+      const loan = loanKind(t, k);
+      const id = loan ? `loan:${loan.key}` : `cat:${t.category_id ?? 'none'}`;
+      let b = buckets.get(id);
+      if (!b) {
+        b = loan
+          ? { label: loan.label, color: loan.color, group: 'fixed', txns: [] }
+          : {
+              label: `${categoryEmoji(k)} ${k?.name ?? 'Uncategorized'}`,
+              color: k?.color ?? '#94A3B8',
+              group: k?.expense_type === 'fixed' ? 'fixed' : 'everyday',
+              txns: [],
+            };
+        buckets.set(id, b);
+      }
+      b.txns.push(t);
+    }
+    const all = [...buckets.entries()]
+      .map(([id, b]) => ({ id, ...b, amount: -sum(b.txns) }))
+      .filter((x) => x.amount > 0)
+      .sort((a, b) => b.amount - a.amount);
     for (const g of ['fixed', 'everyday'] as const) {
-      const mine = cats.filter((x) => group(x.k) === g);
-      const top = mine.slice(0, 7);
-      const rest = mine.slice(7).reduce((s2, x) => s2 + x.amount, 0);
+      const mine = all.filter((x) => x.group === g);
+      const top = mine.slice(0, 9);
+      const restList = mine.slice(9);
+      const rest = restList.reduce((s2, x) => s2 + x.amount, 0);
       const gTotal = mine.reduce((s2, x) => s2 + x.amount, 0);
       if (gTotal > 0) links.push({ source: 'income', target: g, value: gTotal });
+      members.set(
+        g,
+        mine.flatMap((x) => x.txns),
+      );
       for (const x of top) {
-        const k = x.k === 'none' ? undefined : catById.get(x.k);
-        nodes.push({
-          id: `cat:${x.k}`,
-          label: `${categoryEmoji(k)} ${k?.name ?? 'Uncategorized'}`,
-          column: 3,
-          color: k?.color ?? '#94A3B8',
-        });
-        links.push({ source: g, target: `cat:${x.k}`, value: x.amount });
+        nodes.push({ id: x.id, label: x.label, column: 3, color: x.color });
+        links.push({ source: g, target: x.id, value: x.amount });
+        members.set(x.id, x.txns);
       }
       if (rest > 0) {
         nodes.push({ id: `cat:other-${g}`, label: 'Everything else', column: 3, color: '#94A3B8' });
         links.push({ source: g, target: `cat:other-${g}`, value: rest });
+        members.set(
+          `cat:other-${g}`,
+          restList.flatMap((x) => x.txns),
+        );
       }
     }
-    return { nodes, links, total: Math.max(totalIn, totalOut) };
+    return { nodes, links, members, total: Math.max(totalIn, totalOut) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows.length, totalIn, totalOut, account, category, range, c, data.incomes]);
+  }, [rows.length, totalIn, totalOut, account, category, range, c, data.incomes, data.txns]);
+
+  const [flowSel, setFlowSel] = useState<string | null>(null);
+  const [flowAll, setFlowAll] = useState(false);
+  // (The data reloads by itself when you come back from editing a transaction.)
+  const selNode = flow.nodes.find((n) => n.id === flowSel);
+  const selTxns = (flowSel && flow.members.get(flowSel)) || [];
 
   const byPlace = (xs: FlowTxn[], sign: 1 | -1) =>
     groupBy(xs, place)
@@ -461,7 +521,16 @@ export default function Reports() {
             </View>
           </Row>
           {totalIn + totalOut > 0 ? (
-            <SankeyChart nodes={flow.nodes} links={flow.links} total={flow.total} />
+            <SankeyChart
+              selected={flowSel}
+              nodes={flow.nodes}
+              links={flow.links}
+              total={flow.total}
+              onSelect={(id) => {
+                setFlowSel(id);
+                setFlowAll(false);
+              }}
+            />
           ) : (
             <T variant="muted">Nothing in or out for these filters.</T>
           )}
@@ -469,6 +538,77 @@ export default function Reports() {
             Left to right: where your money came from, then what was left over and what went to bills and everyday
             spending, then each category. Transfers between your accounts aren&apos;t counted.
           </T>
+        </Card>
+      )}
+
+      {view === 'flow' && selNode && selTxns.length > 0 && (
+        <Card>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <T variant="heading" style={{ flexShrink: 1 }}>
+              {selNode.label}
+            </T>
+            <T variant="money" style={{ fontWeight: '800' }}>
+              {money(Math.abs(sum(selTxns)))}
+            </T>
+          </Row>
+          {selNode.column <= 1 && (
+            <>
+              <T variant="small" style={{ fontWeight: '700' }}>
+                WHERE IT CAME FROM
+              </T>
+              {byPlace(selTxns, 1).map((x) => (
+                <Row key={x.k} style={{ justifyContent: 'space-between' }}>
+                  <T numberOfLines={1} style={{ flexShrink: 1 }}>
+                    {x.k}
+                    <T variant="small"> · {x.n}×</T>
+                  </T>
+                  <T variant="money">{money(x.amount)}</T>
+                </Row>
+              ))}
+            </>
+          )}
+          <T variant="small" style={{ fontWeight: '700' }}>
+            TRANSACTIONS · TAP ONE TO CHANGE ITS CATEGORY OR HOW IT COUNTS
+          </T>
+          {[...selTxns]
+            .sort((a, b) => b.date.localeCompare(a.date))
+            .slice(0, flowAll ? undefined : 25)
+            .map((t) => {
+              const k = t.category_id ? catById.get(t.category_id) : undefined;
+              return (
+                <Pressable
+                  key={t.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit ${place(t)}`}
+                  onPress={() => {
+                    router.push({ pathname: '/transaction/[id]', params: { id: t.id } });
+                  }}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, paddingVertical: 4 })}>
+                  <Row style={{ justifyContent: 'space-between', gap: Spacing.sm }}>
+                    <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
+                      <IconBubble emoji={categoryEmoji(k)} color={k?.color ?? '#94A3B8'} size={30} />
+                      <View style={{ flexShrink: 1 }}>
+                        <T numberOfLines={1}>{place(t)}</T>
+                        <T variant="small" numberOfLines={1}>
+                          {shortDate(t.date)} · {k?.name ?? 'Uncategorized'}
+                        </T>
+                      </View>
+                    </Row>
+                    <T variant="money" color={t.amount > 0 ? c.positive : c.text}>
+                      {t.amount > 0 ? '+' : ''}
+                      {money(Math.abs(t.amount))} ›
+                    </T>
+                  </Row>
+                </Pressable>
+              );
+            })}
+          {selTxns.length > 25 && !flowAll && (
+            <Pressable onPress={() => setFlowAll(true)} accessibilityRole="button">
+              <T color={c.primary} style={{ fontWeight: '700' }}>
+                Show all {selTxns.length}
+              </T>
+            </Pressable>
+          )}
         </Card>
       )}
 

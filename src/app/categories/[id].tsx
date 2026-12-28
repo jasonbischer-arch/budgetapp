@@ -4,7 +4,7 @@
 //   /categories/<id>                   edit
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, Switch, View } from 'react-native';
 
 import { Button, Card, ErrorText, IconBubble, Input, Row, Screen, Segmented, T } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
@@ -18,22 +18,75 @@ import {
   deleteCategory,
   fetchCategories,
   isCustomCategory,
+  setCategoryCounted,
   updateCategory,
   updateTransaction,
 } from '@/lib/data';
 import { categoryEmoji, nameEmoji } from '@/lib/visuals';
 
 const EMOJIS = [
-  '🧸', '👶', '🎒', '🍼', '🐾', '🏋️', '⛽', '🚗', '🏠', '💡', '📱', '🌐',
-  '🛒', '🍔', '☕', '🍷', '🛍️', '👕', '💇', '🩺', '💊', '🦷', '🎓', '📚',
-  '🎬', '🎮', '🎵', '⚽', '⛳', '✈️', '🏖️', '🎁', '⛪', '💼', '🧾', '🏦',
-  '💳', '💰', '📈', '🔧', '🌱', '🧹', '🐶', '🎂', '❤️', '📦',
+  '🧸',
+  '👶',
+  '🎒',
+  '🍼',
+  '🐾',
+  '🏋️',
+  '⛽',
+  '🚗',
+  '🏠',
+  '💡',
+  '📱',
+  '🌐',
+  '🛒',
+  '🍔',
+  '☕',
+  '🍷',
+  '🛍️',
+  '👕',
+  '💇',
+  '🩺',
+  '💊',
+  '🦷',
+  '🎓',
+  '📚',
+  '🎬',
+  '🎮',
+  '🎵',
+  '⚽',
+  '⛳',
+  '✈️',
+  '🏖️',
+  '🎁',
+  '⛪',
+  '💼',
+  '🧾',
+  '🏦',
+  '💳',
+  '💰',
+  '📈',
+  '🔧',
+  '🌱',
+  '🧹',
+  '🐶',
+  '🎂',
+  '❤️',
+  '📦',
 ];
 
 // Distinct, readable on light and dark backgrounds.
 const COLORS = [
-  '#F59E0B', '#EF4444', '#EC4899', '#A855F7', '#6366F1', '#0EA5E9',
-  '#06B6D4', '#14B8A6', '#22C55E', '#84CC16', '#F97316', '#64748B',
+  '#F59E0B',
+  '#EF4444',
+  '#EC4899',
+  '#A855F7',
+  '#6366F1',
+  '#0EA5E9',
+  '#06B6D4',
+  '#14B8A6',
+  '#22C55E',
+  '#84CC16',
+  '#F97316',
+  '#64748B',
 ];
 
 type Kind = 'expense' | 'income';
@@ -51,6 +104,7 @@ export default function CategoryEditor() {
   const [color, setColor] = useState(COLORS[0]);
   const [kind, setKind] = useState<Kind>('expense');
   const [expenseType, setExpenseType] = useState<ExpenseType>('variable');
+  const [counted, setCounted] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +121,7 @@ export default function CategoryEditor() {
         setColor(cat.color);
         setKind(cat.kind === 'income' ? 'income' : 'expense');
         setExpenseType(cat.expense_type);
+        setCounted(cat.counted !== false);
       })
       .catch((e) => setError(String(e)));
   }, [id, isNew]);
@@ -86,7 +141,7 @@ export default function CategoryEditor() {
       const input = {
         name: trimmed,
         color,
-        icon: icon ?? (isNew ? (nameEmoji(trimmed) ?? '📦') : existing?.icon ?? null),
+        icon: icon ?? (isNew ? (nameEmoji(trimmed) ?? '📦') : (existing?.icon ?? null)),
         kind: fixedKind ? (existing!.kind as Kind) : kind,
         expense_type: expenseType,
       };
@@ -132,11 +187,49 @@ export default function CategoryEditor() {
           <IconBubble emoji={shownIcon} color={color} size={52} />
           <View style={{ flex: 1 }}>
             <T variant="small">Name</T>
-            <Input value={name} onChangeText={setName} placeholder="e.g. Child Care, Pets, Gym" maxLength={40} autoFocus={isNew} />
+            <Input
+              value={name}
+              onChangeText={setName}
+              placeholder="e.g. Child Care, Pets, Gym"
+              maxLength={40}
+              autoFocus={isNew}
+            />
           </View>
         </Row>
-        {duplicate && <T variant="small" color={c.negative}>You already have a category with that name.</T>}
+        {duplicate && (
+          <T variant="small" color={c.negative}>
+            You already have a category with that name.
+          </T>
+        )}
       </Card>
+
+      {existing && (
+        <Card>
+          <Row style={{ justifyContent: 'space-between', gap: Spacing.sm }}>
+            <View style={{ flex: 1 }}>
+              <T style={{ fontWeight: '700' }}>{counted ? 'Counted' : '🚫 Not counted'}</T>
+              <T variant="small">
+                {counted
+                  ? 'Turn off to leave every transaction in this category out of income, spending, charts, budgets and yearly totals.'
+                  : 'Left out of income, spending, charts, budgets and yearly totals. The transactions are still listed.'}
+              </T>
+            </View>
+            <Switch
+              value={counted}
+              accessibilityLabel={`Count ${existing.name}`}
+              onValueChange={async (v) => {
+                setCounted(v);
+                try {
+                  await setCategoryCounted(existing.id, v);
+                } catch (e) {
+                  setCounted(!v);
+                  setError(e instanceof Error ? e.message : String(e));
+                }
+              }}
+            />
+          </Row>
+        </Card>
+      )}
 
       {!fixedKind && (
         <Card>
@@ -216,7 +309,12 @@ export default function CategoryEditor() {
       </Card>
 
       <ErrorText message={error} />
-      <Button title={isNew ? (assignTo ? 'Create & use for this transaction' : 'Create category') : 'Save'} onPress={save} loading={saving} disabled={!valid} />
+      <Button
+        title={isNew ? (assignTo ? 'Create & use for this transaction' : 'Create category') : 'Save'}
+        onPress={save}
+        loading={saving}
+        disabled={!valid}
+      />
       {existing && isCustomCategory(existing) && <Button title="Delete category" kind="danger" onPress={remove} />}
       {existing && !isCustomCategory(existing) && (
         <T variant="small">
