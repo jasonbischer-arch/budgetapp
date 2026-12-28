@@ -25,10 +25,12 @@ import { fetchAccounts, fetchCategories, fetchFlowTxns, FlowTxn, useQuery } from
 import { money, moneyWhole, monthShort, shortDate } from '@/lib/format';
 import { monthInReview, monthStart } from '@/lib/insights';
 import { MonthReviewCard } from '@/components/month-review';
+import { SankeyChart } from '@/components/sankey-chart';
+import type { SankeyLink, SankeyNode } from '@/lib/sankey';
 import { addDays, today } from '@/lib/schedule';
 import { categoryEmoji } from '@/lib/visuals';
 
-type View_ = 'cashflow' | 'spending' | 'income';
+type View_ = 'cashflow' | 'flow' | 'spending' | 'income';
 type Range = '1' | '3' | '6' | '12';
 const RANGES: { value: Range; label: string }[] = [
   { value: '1', label: 'This month' },
@@ -139,6 +141,65 @@ export default function Reports() {
     reviewMonth,
   );
 
+  // Money flow (Sankey): where it came from -> income -> left over / bills /
+  // everyday -> each category.
+  const flow = useMemo(() => {
+    const nodes: SankeyNode[] = [];
+    const links: SankeyLink[] = [];
+    const inBy = groupBy(income, place)
+      .map(([k, xs]) => ({ k, v: sum(xs) }))
+      .filter((x) => x.v > 0)
+      .sort((a, b) => b.v - a.v);
+    const topIn = inBy.slice(0, 4);
+    const otherIn = inBy.slice(4).reduce((s2, x) => s2 + x.v, 0);
+    const srcColors = ['#0EA5E9', '#06B6D4', '#3B82F6', '#14B8A6', '#64748B'];
+    topIn.forEach((x, i) => {
+      nodes.push({ id: `in:${x.k}`, label: x.k, column: 0, color: srcColors[i % srcColors.length] });
+      links.push({ source: `in:${x.k}`, target: 'income', value: x.v });
+    });
+    if (otherIn > 0) {
+      nodes.push({ id: 'in:other', label: 'Other income', column: 0, color: '#94A3B8' });
+      links.push({ source: 'in:other', target: 'income', value: otherIn });
+    }
+    // Spent more than came in: the rest came from what you had.
+    if (totalOut > totalIn) {
+      nodes.push({ id: 'in:cash', label: 'From savings / cash', column: 0, color: c.warning });
+      links.push({ source: 'in:cash', target: 'income', value: totalOut - totalIn });
+    }
+    nodes.push({ id: 'income', label: totalOut > totalIn ? 'Money used' : 'Income', column: 1, color: c.accent });
+    if (totalIn > totalOut) {
+      nodes.push({ id: 'left', label: 'Left over', column: 2, color: c.saveColor });
+      links.push({ source: 'income', target: 'left', value: totalIn - totalOut });
+    }
+    nodes.push({ id: 'fixed', label: 'Bills & fixed', column: 2, color: c.billColor });
+    nodes.push({ id: 'everyday', label: 'Everyday spending', column: 2, color: c.spend });
+    const cats = byCategory.filter((x) => x.amount > 0).sort((a, b) => b.amount - a.amount);
+    const group = (k: string) => (k !== 'none' && catById.get(k)?.expense_type === 'fixed' ? 'fixed' : 'everyday');
+    for (const g of ['fixed', 'everyday'] as const) {
+      const mine = cats.filter((x) => group(x.k) === g);
+      const top = mine.slice(0, 7);
+      const rest = mine.slice(7).reduce((s2, x) => s2 + x.amount, 0);
+      const gTotal = mine.reduce((s2, x) => s2 + x.amount, 0);
+      if (gTotal > 0) links.push({ source: 'income', target: g, value: gTotal });
+      for (const x of top) {
+        const k = x.k === 'none' ? undefined : catById.get(x.k);
+        nodes.push({
+          id: `cat:${x.k}`,
+          label: `${categoryEmoji(k)} ${k?.name ?? 'Uncategorized'}`,
+          column: 3,
+          color: k?.color ?? '#94A3B8',
+        });
+        links.push({ source: g, target: `cat:${x.k}`, value: x.amount });
+      }
+      if (rest > 0) {
+        nodes.push({ id: `cat:other-${g}`, label: 'Everything else', column: 3, color: '#94A3B8' });
+        links.push({ source: g, target: `cat:other-${g}`, value: rest });
+      }
+    }
+    return { nodes, links, total: Math.max(totalIn, totalOut) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows.length, totalIn, totalOut, account, category, range, c]);
+
   const byPlace = (xs: FlowTxn[], sign: 1 | -1) =>
     groupBy(xs, place)
       .map(([k, ys]) => ({ k, amount: sign * sum(ys), n: ys.length }))
@@ -169,6 +230,7 @@ export default function Reports() {
             { value: 'cashflow', label: 'Cash flow' },
             { value: 'spending', label: 'Spending' },
             { value: 'income', label: 'Income' },
+            { value: 'flow', label: 'Flow' },
           ]}
           value={view}
           onChange={setView}
@@ -360,6 +422,37 @@ export default function Reports() {
             <PlaceList items={byPlace(spending, -1)} />
           </>
         </Split>
+      )}
+
+      {view === 'flow' && (
+        <Card>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <View style={{ flexShrink: 1 }}>
+              <T variant="small" style={{ fontWeight: '700', letterSpacing: 0.6 }}>
+                MONEY FLOW
+              </T>
+              <T variant="heading">
+                {RANGES.find((r) => r.value === range)?.label}
+                {account ? ` · ${accounts.find((a) => a.id === account)?.name ?? ''}` : ''}
+              </T>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <T variant="small">Savings rate</T>
+              <T variant="money" color={net >= 0 ? c.positive : c.negative} style={{ fontSize: 18, fontWeight: '800' }}>
+                {totalIn > 0 ? `${((net / totalIn) * 100).toFixed(1)}%` : '—'}
+              </T>
+            </View>
+          </Row>
+          {totalIn + totalOut > 0 ? (
+            <SankeyChart nodes={flow.nodes} links={flow.links} total={flow.total} />
+          ) : (
+            <T variant="muted">Nothing in or out for these filters.</T>
+          )}
+          <T variant="small">
+            Left to right: where your money came from, then what was left over and what went to bills and everyday
+            spending, then each category. Transfers between your accounts aren&apos;t counted.
+          </T>
+        </Card>
       )}
 
       {view === 'income' && (
