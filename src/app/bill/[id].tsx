@@ -25,6 +25,7 @@ import { billEmoji } from '@/lib/visuals';
 
 const FREQUENCIES: { value: BillFrequency; label: string }[] = [
   { value: 'monthly', label: 'Monthly' },
+  { value: 'semimonthly', label: '2× month' },
   { value: 'quarterly', label: 'Quarterly' },
   { value: 'yearly', label: 'Yearly' },
 ];
@@ -82,6 +83,7 @@ export default function BillEditor() {
   const [amount, setAmount] = useState('');
   const [frequency, setFrequency] = useState<BillFrequency>('monthly');
   const [dueDay, setDueDay] = useState('');
+  const [dueDay2, setDueDay2] = useState('');
   const [dueMonth, setDueMonth] = useState<number | null>(null);
   const [balance, setBalance] = useState('');
   const [apr, setApr] = useState('');
@@ -109,6 +111,7 @@ export default function BillEditor() {
         setAmount(b.amount != null ? String(b.amount) : '');
         setFrequency(b.frequency);
         setDueDay(String(b.due_day));
+        setDueDay2(b.due_day2 != null ? String(b.due_day2) : '');
         setDueMonth(b.due_month);
         // Show today's paid-down balance, so saving without changes keeps it.
         const now = currentBalance({
@@ -140,6 +143,8 @@ export default function BillEditor() {
   const linkedAccount = accounts.find((a) => a.id === linked);
   const liability = liabilities.find((l) => l.account_id === linked);
   const day = Number(dueDay);
+  const day2 = Number(dueDay2);
+  const twice = frequency === 'semimonthly';
   const payment = parseNum(amount);
   const bal = parseNum(balance);
   const rate = parseNum(apr);
@@ -150,7 +155,8 @@ export default function BillEditor() {
   if (!name.trim()) problems.push('a name');
   if (payment == null && !(linked && liability?.minimum_payment)) problems.push(isDebt ? 'the monthly payment' : 'the amount');
   if (!(Number.isInteger(day) && day >= 1 && day <= 31)) problems.push('the due day (1–31)');
-  if (frequency !== 'monthly' && !dueMonth) problems.push('the month it’s due');
+  if (frequency !== 'monthly' && !twice && !dueMonth) problems.push('the month it’s due');
+  if (twice && !(Number.isInteger(day2) && day2 >= 1 && day2 <= 31 && day2 !== day)) problems.push('the second due day (1–31)');
   if (manualDebt && bal == null) problems.push('the balance owed');
   if (manualDebt && rate == null) problems.push('the interest rate (enter 0 if none)');
   if (rate != null && (rate < 0 || rate > 100)) problems.push('an interest rate between 0 and 100');
@@ -190,7 +196,8 @@ export default function BillEditor() {
         amount: payment,
         frequency,
         due_day: day,
-        due_month: frequency === 'monthly' ? null : dueMonth,
+        due_day2: twice ? day2 : null,
+        due_month: frequency === 'monthly' || twice ? null : dueMonth,
         is_debt: isDebt,
         debt_kind: isDebt ? debtKind : null,
         balance: manualDebt ? bal : null,
@@ -275,7 +282,7 @@ export default function BillEditor() {
           maxLength={80}
           placeholder={isDebt ? 'e.g. VW Tiguan (Ally)' : 'e.g. Rent, Electric, Netflix'}
         />
-        <T variant="small">{isDebt ? 'Monthly payment' : 'Amount'}</T>
+        <T variant="small">{twice ? 'Each payment' : isDebt ? 'Monthly payment' : 'Amount'}</T>
         <Input
           value={amount}
           onChangeText={setAmount}
@@ -303,19 +310,46 @@ export default function BillEditor() {
 
       <Card>
         <T variant="small">How often</T>
-        <Segmented options={FREQUENCIES} value={frequency} onChange={setFrequency} />
-        {frequency !== 'monthly' && (
+        <Segmented
+          options={FREQUENCIES}
+          value={frequency}
+          onChange={(f) => {
+            // Splitting a monthly bill into two payments: each is half (and back).
+            const n = parseNum(amount);
+            if (n != null && f === 'semimonthly' && frequency === 'monthly') setAmount(String(Math.round((n / 2) * 100) / 100));
+            if (n != null && f === 'monthly' && frequency === 'semimonthly') setAmount(String(Math.round(n * 2 * 100) / 100));
+            if (f === 'semimonthly' && !dueDay2) setDueDay2(String(Math.min(31, (Number(dueDay) || 1) + 15)));
+            setFrequency(f);
+          }}
+        />
+        {frequency !== 'monthly' && !twice && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs }}>
             {MONTHS.map((m, i) => (
               <Chip key={m} label={m} selected={dueMonth === i + 1} onPress={() => setDueMonth(i + 1)} />
             ))}
           </View>
         )}
-        <T variant="small">Due day of the month</T>
+        <T variant="small">{twice ? 'First payment, day of the month' : 'Due day of the month'}</T>
         <Input value={dueDay} onChangeText={setDueDay} placeholder="1–31" keyboardType="number-pad" />
-        {Number.isInteger(day) && day >= 1 && day <= 31 && (
-          <T variant="small">Due on the {ordinal(day)}{day > 28 ? ' (or the last day in shorter months)' : ''}.</T>
+        {twice && (
+          <>
+            <T variant="small">Second payment, day of the month</T>
+            <Input value={dueDay2} onChangeText={setDueDay2} placeholder="1–31" keyboardType="number-pad" />
+          </>
         )}
+        {twice && Number.isInteger(day) && Number.isInteger(day2) && day >= 1 && day2 >= 1 && payment != null ? (
+          <T variant="small">
+            {money(payment)} on the {ordinal(day)} and {money(payment)} on the {ordinal(day2)}: {money(payment * 2)} a month.
+          </T>
+        ) : (
+          !twice &&
+          Number.isInteger(day) &&
+          day >= 1 &&
+          day <= 31 && (
+            <T variant="small">Due on the {ordinal(day)}{day > 28 ? ' (or the last day in shorter months)' : ''}.</T>
+          )
+        )}
+        {twice && <T variant="small">Splitting a monthly bill? Pick 2× month and it halves the amount for you.</T>}
       </Card>
 
       {isDebt && (

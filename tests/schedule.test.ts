@@ -172,3 +172,12 @@ assert(paydays(firsts, "2026-07-25", "2026-07-31").map(p => p.date)[0] === "2026
   assert(first.savingsTotal === 250 && first.leftover === 2750, "flat $250 saved from the 1st check: 3000 - 250 = 2750");
   assert(second.savingsTotal === 300 && second.leftover === 1700, "10% saved from the 2nd check after rent: 3000 - 1000 - 300 = 1700");
 }
+
+{
+  // A bill paid twice a month: half on the 1st, half on the 16th.
+  const { dueDates: dd, monthlyAmount: ma } = await import("../src/lib/schedule.ts");
+  const daycare = { id: "dc", name: "Daycare", amount: 687.5, frequency: "semimonthly" as const, due_day: 1, due_day2: 16, due_month: null };
+  const jan = dd(daycare, "2027-01-01", "2027-01-31");
+  assert(jan.map((o) => o.date).join(",") === "2027-01-01,2027-01-16" && jan.every((o) => o.amount === 687.5), "twice-a-month bill: $687.50 on the 1st and the 16th");
+  assert(ma("semimonthly", 687.5) === 1375, "counts as $1,375 a month");
+}

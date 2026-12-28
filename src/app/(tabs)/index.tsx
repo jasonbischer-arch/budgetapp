@@ -29,7 +29,7 @@ import { money, moneyWhole, shortDate, weekday } from '@/lib/format';
 import { spendingPower } from '@/lib/home';
 import { expenseBills, HouseholdData, toBillSchedule, useHouseholdData } from '@/lib/household-data';
 import { monthStart, spendingByCategory, totalsFor } from '@/lib/insights';
-import { addDays, daysBetween, dueDates, today } from '@/lib/schedule';
+import { addDays, daysBetween, dueDates, monthlyAmount, today } from '@/lib/schedule';
 import { billEmoji, categoryEmoji, tint } from '@/lib/visuals';
 
 function greeting() {
@@ -134,7 +134,7 @@ export function HomeView({
   const totals = totalsFor(data.flows, month);
   const byCat = spendingByCategory(data.flows, month);
   const catById = new Map(data.categories.map((x) => [x.id, x]));
-  const fixedMonthly = billSchedules.reduce((s, b) => s + (b.amount ?? 0), 0);
+  const fixedMonthly = billSchedules.reduce((s, b) => s + monthlyAmount(b.frequency, b.amount ?? 0), 0);
   const budgets = data.categories
     .filter((k) => k.kind === 'expense' && k.monthly_budget != null)
     .reduce((s, k) => s + (k.monthly_budget ?? 0), 0);

@@ -127,7 +127,7 @@ export type IncomeSourceInput = Pick<
   'name' | 'amount' | 'frequency' | 'anchor_date' | 'day1' | 'day2' | 'weekend_shift'
 >;
 
-export type BillFrequency = 'monthly' | 'quarterly' | 'yearly';
+export type BillFrequency = 'monthly' | 'semimonthly' | 'quarterly' | 'yearly';
 
 export interface Bill {
   id: string;
@@ -136,6 +136,8 @@ export interface Bill {
   frequency: BillFrequency;
   due_day: number;
   due_month: number | null;
+  /** Twice a month: the second due day (amount is each payment). */
+  due_day2: number | null;
   is_debt: boolean;
   balance: number | null;
   apr: number | null;

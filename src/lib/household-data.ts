@@ -109,6 +109,7 @@ export function toBillSchedule(bill: Bill, liabilities: Liability[]): BillSchedu
     frequency: bill.frequency,
     due_day: bill.due_day,
     due_month: bill.due_month,
+    due_day2: bill.due_day2,
   };
 }
 

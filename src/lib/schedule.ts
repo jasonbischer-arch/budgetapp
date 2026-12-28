@@ -83,9 +83,11 @@ export interface BillSchedule {
   id: string;
   name: string;
   amount: number; // effective amount (manual, or the linked account's minimum)
-  frequency: 'monthly' | 'quarterly' | 'yearly';
+  frequency: 'monthly' | 'semimonthly' | 'quarterly' | 'yearly';
   due_day: number;
   due_month: number | null; // 1-12
+  /** Twice a month: the second due day (amount is each payment). */
+  due_day2?: number | null;
 }
 
 export interface Occurrence {
@@ -163,9 +165,12 @@ export function dueDates(bill: BillSchedule, from: ISODate, to: ISODate): Occurr
     const m = month + 1;
     if (bill.frequency === 'quarterly' && ((m - (bill.due_month ?? 1)) % 3 + 3) % 3 !== 0) continue;
     if (bill.frequency === 'yearly' && m !== bill.due_month) continue;
-    const date = dayOfMonth(year, month, bill.due_day);
-    if (date >= from && date <= to) {
-      out.push({ id: `${bill.id}:${date}`, refId: bill.id, name: bill.name, date, amount: bill.amount });
+    const days = bill.frequency === 'semimonthly' && bill.due_day2 ? [bill.due_day, bill.due_day2] : [bill.due_day];
+    for (const d of days) {
+      const date = dayOfMonth(year, month, d);
+      if (date >= from && date <= to) {
+        out.push({ id: `${bill.id}:${date}`, refId: bill.id, name: bill.name, date, amount: bill.amount });
+      }
     }
   }
   return out;

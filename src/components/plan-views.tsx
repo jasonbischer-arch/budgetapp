@@ -172,8 +172,9 @@ export function MonthView({ data }: { data: HouseholdData }) {
 // Bills & debts
 // ---------------------------------------------------------------------------
 
-function frequencyLabel(f: string, dueDay: number, dueMonth: number | null) {
+function frequencyLabel(f: string, dueDay: number, dueMonth: number | null, dueDay2?: number | null) {
   if (f === 'monthly') return `Due the ${ordinal(dueDay)} monthly`;
+  if (f === 'semimonthly') return `Due the ${ordinal(dueDay)} and ${ordinal(dueDay2 ?? 15)} (each payment)`;
   if (f === 'quarterly') return `Due the ${ordinal(dueDay)} every 3 months (from ${monthShort(dueMonth ?? 1)})`;
   return `Due ${monthShort(dueMonth ?? 1)} ${dueDay} yearly`;
 }
@@ -313,7 +314,7 @@ export function BillsView({ data, reload }: { data: HouseholdData; reload: () =>
                       {bill.auto && <Badge text="AUTO" tone="primary" />}
                     </Row>
                     <T variant="small">
-                      {frequencyLabel(bill.frequency, bill.due_day, bill.due_month)}
+                      {frequencyLabel(bill.frequency, bill.due_day, bill.due_month, bill.due_day2)}
                       {bill.amount == null && debt.linked ? ' · minimum payment' : ''}
                     </T>
                   </View>
