@@ -253,8 +253,16 @@ export function monthlyCashFlow(
 /** The bills a paycheck covers: every expense bill (card payments aren't; their purchases are spending). */
 export function periodBills(data: HouseholdData) {
   const ids = new Set(expenseBills(data.bills, data.accounts, data.liabilities).map((b) => b.id));
-  return data.bills.filter((b) => ids.has(b.id)).map((b) => toBillSchedule(b, data.liabilities));
+  return data.bills.filter((b) => ids.has(b.id) && isRecurringBill(b)).map((b) => toBillSchedule(b, data.liabilities));
 }
+
+/**
+ * A real recurring bill: fixed (rent, loans, insurance) or a debt. A bill you
+ * marked variable (e.g. Target ~$79) is everyday spending, not a bill: it's
+ * left out of bill lists, the calendar and "bills due before payday".
+ */
+export const isRecurringBill = (b: Pick<Bill, 'expense_type' | 'is_debt'>) =>
+  b.is_debt || (b.expense_type ?? 'fixed') === 'fixed';
 
 /** Your pay periods from today: bills by due date, savings, and spending money per day. */
 export function payPeriods(

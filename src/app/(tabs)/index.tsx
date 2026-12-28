@@ -39,7 +39,7 @@ import { MonthReviewCard } from '@/components/month-review';
 import { ReviewQueue } from '@/components/review-queue';
 import { money, moneyWhole, shortDate, weekday } from '@/lib/format';
 import { spendingPower } from '@/lib/home';
-import { expenseBills, HouseholdData, toBillSchedule, useHouseholdData } from '@/lib/household-data';
+import { expenseBills, HouseholdData, isRecurringBill, toBillSchedule, useHouseholdData } from '@/lib/household-data';
 import { monthInReview, monthStart, spendingByCategory, totalsFor } from '@/lib/insights';
 import { addDays, daysBetween, dueDates, monthlyAmount, today } from '@/lib/schedule';
 import { billEmoji, categoryEmoji, tint } from '@/lib/visuals';
@@ -123,7 +123,7 @@ export function HomeView({
   // Bills (not card payments: card purchases already count as spending).
   const billSchedules = useMemo(() => {
     const ids = new Set(expenseBills(data.bills, data.accounts, data.liabilities).map((b) => b.id));
-    return data.bills.filter((b) => ids.has(b.id)).map((b) => toBillSchedule(b, data.liabilities));
+    return data.bills.filter((b) => ids.has(b.id) && isRecurringBill(b)).map((b) => toBillSchedule(b, data.liabilities));
   }, [data.bills, data.accounts, data.liabilities]);
   // A bill is paid for this cycle if a payment for it came in the 10 days before it's due.
   const paidFor = (billId: string, due: string) =>

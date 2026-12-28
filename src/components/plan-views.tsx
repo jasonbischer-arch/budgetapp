@@ -42,6 +42,7 @@ import {
   debtDetails,
   expenseBills,
   HouseholdData,
+  isRecurringBill,
   monthlyCashFlow,
   payPeriods,
   toBillSchedule,
@@ -189,11 +190,14 @@ export function BillsView({ data, reload }: { data: HouseholdData; reload: () =>
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const rows = data.bills.map((bill) => ({
+  const all = data.bills.map((bill) => ({
     bill,
     schedule: toBillSchedule(bill, data.liabilities),
     debt: debtDetails(bill, data.accounts, data.liabilities),
   }));
+  // Variable ones (e.g. Target ~$79) are everyday spending, listed apart.
+  const rows = all.filter((r) => isRecurringBill(r.bill));
+  const variableRows = all.filter((r) => !isRecurringBill(r.bill));
   const monthlyBills = rows.reduce(
     (s, r) => s + monthlyAmount(r.bill.frequency, r.schedule.amount),
     0,
@@ -358,6 +362,36 @@ export function BillsView({ data, reload }: { data: HouseholdData; reload: () =>
           </View>
         ))}
       </Card>
+
+      {variableRows.length > 0 && (
+        <>
+          <SectionHeader title="Counted as everyday spending" />
+          <Card>
+            <T variant="small">
+              You marked these variable, so they&apos;re not bills: they count in your spending and budgets instead.
+              Tap one to make it a fixed bill again.
+            </T>
+            {variableRows.map(({ bill, schedule }) => (
+              <Pressable
+                key={bill.id}
+                onPress={() => router.push({ pathname: '/bill/[id]', params: { id: bill.id } })}
+                accessibilityRole="button"
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+                <Row style={{ justifyContent: 'space-between' }}>
+                  <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
+                    <IconBubble emoji="🛒" color={c.spend} size={30} />
+                    <View style={{ flexShrink: 1 }}>
+                      <T numberOfLines={1}>{bill.name}</T>
+                      <T variant="small">About {money(monthlyAmount(bill.frequency, schedule.amount))} a month</T>
+                    </View>
+                  </Row>
+                  <Badge text="VARIABLE" />
+                </Row>
+              </Pressable>
+            ))}
+          </Card>
+        </>
+      )}
 
       {untracked.length > 0 && (
         <>

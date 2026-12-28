@@ -304,7 +304,9 @@ export default function BillEditor() {
           onChange={setExpenseType}
         />
         <T variant="small">
-          Fixed: the same every month (rent, loans, insurance). Variable: changes month to month.
+          Fixed: a real bill, the same every month (rent, loans, insurance); it shows in Bills &amp; debt and the
+          calendar. Variable: changes month to month (e.g. Target runs); it counts as everyday spending instead and
+          moves out of your bills.
         </T>
       </Card>
 
