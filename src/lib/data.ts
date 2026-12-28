@@ -196,6 +196,10 @@ export interface Transaction {
   excluded: boolean;
   /** Marked as going toward a savings goal. */
   goal_id: string | null;
+  /** You've looked at it (new transactions wait in "To review"). */
+  reviewed: boolean;
+  /** On a posted transaction: the pending one it replaced. */
+  pending_transaction_id?: string | null;
 }
 
 /**
@@ -301,9 +305,63 @@ export async function fetchTransactions(opts: { from?: string; to?: string; limi
 
 export async function updateTransaction(
   id: string,
-  patch: Partial<Pick<Transaction, 'category_id' | 'notes' | 'excluded' | 'goal_id'>>,
+  patch: Partial<Pick<Transaction, 'category_id' | 'notes' | 'excluded' | 'goal_id' | 'reviewed'>>,
 ) {
   unwrap(await supabase.from('transactions').update(patch).eq('id', id));
+  clearQueryCache();
+}
+
+// ---------------------------------------------------------------------------
+// To review: new transactions waiting for a quick look
+// ---------------------------------------------------------------------------
+
+/** New transactions you haven't looked at yet, newest first (hidden accounts left out). */
+export async function fetchToReview(): Promise<Transaction[]> {
+  const [rows, accounts] = await Promise.all([
+    supabase.from('transactions').select('*').eq('reviewed', false).order('date', { ascending: false }).limit(300),
+    supabase.from('accounts').select('id, hidden'),
+  ]);
+  const txns = (unwrap(rows) as Transaction[]).map((t) => ({ ...t, amount: Number(t.amount) }));
+  const hidden = new Set((unwrap(accounts) as { id: string; hidden: boolean }[]).filter((a) => a.hidden).map((a) => a.id));
+  // A pending charge that has since posted shows once (as the posted one).
+  const replaced = new Set(txns.map((t) => t.pending_transaction_id).filter(Boolean));
+  return txns.filter((t) => !hidden.has(t.account_id) && !replaced.has(t.id));
+}
+
+export async function markReviewed(ids: string[]) {
+  for (let i = 0; i < ids.length; i += 200) {
+    unwrap(await supabase.from('transactions').update({ reviewed: true }).in('id', ids.slice(i, i + 200)));
+  }
+  clearQueryCache();
+}
+
+// ---------------------------------------------------------------------------
+// Rules: always put a place in a category
+// ---------------------------------------------------------------------------
+
+export interface CategoryRule {
+  payee_key: string;
+  name: string;
+  category_id: string;
+}
+
+export async function fetchCategoryRules(): Promise<CategoryRule[]> {
+  return unwrap(
+    await supabase.from('category_rules').select('payee_key, name, category_id').order('name'),
+  ) as CategoryRule[];
+}
+
+/** Puts every transaction from this one's place (past and future) in the category. Returns how many changed. */
+export async function applyCategoryRule(transactionId: string, categoryId: string): Promise<number> {
+  const n = unwrap(
+    await supabase.rpc('apply_category_rule', { p_transaction_id: transactionId, p_category: categoryId }),
+  ) as number;
+  clearQueryCache();
+  return n;
+}
+
+export async function deleteCategoryRule(householdId: string, payeeKey: string) {
+  unwrap(await supabase.rpc('delete_category_rule', { p_household: householdId, p_payee_key: payeeKey }));
   clearQueryCache();
 }
 

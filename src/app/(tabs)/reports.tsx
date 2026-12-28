@@ -23,7 +23,8 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { fetchAccounts, fetchCategories, fetchFlowTxns, FlowTxn, useQuery } from '@/lib/data';
 import { money, moneyWhole, monthShort, shortDate } from '@/lib/format';
-import { monthStart } from '@/lib/insights';
+import { monthInReview, monthStart } from '@/lib/insights';
+import { MonthReviewCard } from '@/components/month-review';
 import { addDays, today } from '@/lib/schedule';
 import { categoryEmoji } from '@/lib/visuals';
 
@@ -99,6 +100,45 @@ export default function Reports() {
     amount: -sum(xs),
     n: xs.length,
   }));
+  // Trends: the same categories in the period just before this one.
+  const prevMonths = months.map((m) => monthStart(new Date(m + 'T12:00:00'), -Number(range)));
+  const hasPrev = Number(range) <= 6 && data.txns.some((t) => prevMonths.includes(t.month));
+  const prevByCat = new Map(
+    groupBy(
+      data.txns.filter(
+        (t) =>
+          prevMonths.includes(t.month) &&
+          (t.flow === 'spending' || t.flow === 'refund') &&
+          (!account || t.account_id === account),
+      ),
+      (t) => t.category_id ?? 'none',
+    ).map(([k, xs]) => [k, -sum(xs)]),
+  );
+  const trend = (k: string, amount: number) => {
+    if (!hasPrev) return '';
+    const d = amount - (prevByCat.get(k) ?? 0);
+    if (Math.abs(d) < 1) return ' · same as before';
+    const span = Number(range) === 1 ? 'last month' : `the previous ${range} months`;
+    return ` · ${d > 0 ? '▲' : '▼'} ${money(Math.abs(d))} vs ${span}`;
+  };
+
+  // Month in review (respects the account filter).
+  const [reviewWhich, setReviewWhich] = useState<'last' | 'this'>(new Date().getDate() <= 10 ? 'last' : 'this');
+  const reviewMonth = monthStart(new Date(), reviewWhich === 'last' ? -1 : 0);
+  const review = monthInReview(
+    data.txns
+      .filter((t) => !account || t.account_id === account)
+      .map((t) => ({
+        month: t.month,
+        flow: t.flow as 'income',
+        category_id: t.category_id,
+        bill_id: t.bill_id,
+        total: t.amount,
+      })),
+    data.categories,
+    reviewMonth,
+  );
+
   const byPlace = (xs: FlowTxn[], sign: 1 | -1) =>
     groupBy(xs, place)
       .map(([k, ys]) => ({ k, amount: sign * sum(ys), n: ys.length }))
@@ -156,6 +196,22 @@ export default function Reports() {
         </Row>
       )}
       <ErrorText message={error} />
+
+      <View style={{ gap: Spacing.sm }}>
+        <Segmented
+          options={[
+            { value: 'last', label: 'Last month in review' },
+            { value: 'this', label: 'This month so far' },
+          ]}
+          value={reviewWhich}
+          onChange={setReviewWhich}
+        />
+        <MonthReviewCard
+          review={review}
+          categories={data.categories}
+          title={reviewWhich === 'this' ? 'This month so far' : undefined}
+        />
+      </View>
 
       <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
         {[
@@ -292,7 +348,7 @@ export default function Reports() {
                       value={amount}
                       max={byCategory[0] ? Math.max(...byCategory.map((x) => x.amount)) : 1}
                       figure={money(amount)}
-                      detail={`${n} transaction${n === 1 ? '' : 's'} · ${totalOut > 0 ? Math.round((amount / totalOut) * 100) : 0}%${Number(range) > 1 ? ` · ${money(amount / Number(range))}/mo` : ''}`}
+                      detail={`${n} transaction${n === 1 ? '' : 's'} · ${totalOut > 0 ? Math.round((amount / totalOut) * 100) : 0}%${Number(range) > 1 ? ` · ${money(amount / Number(range))}/mo` : ''}${trend(k, amount)}`}
                       onPress={() => setCategory(k === 'none' ? null : k)}
                     />
                   );

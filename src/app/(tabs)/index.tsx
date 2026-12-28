@@ -25,11 +25,22 @@ import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/lib/auth';
 import { useThemeMode } from '@/lib/theme-mode';
-import { Account, fetchGoals, fetchTransactions, Goal, setAccountRole, useQuery } from '@/lib/data';
+import {
+  Account,
+  fetchGoals,
+  fetchToReview,
+  fetchTransactions,
+  Goal,
+  setAccountRole,
+  Transaction,
+  useQuery,
+} from '@/lib/data';
+import { MonthReviewCard } from '@/components/month-review';
+import { ReviewQueue } from '@/components/review-queue';
 import { money, moneyWhole, shortDate, weekday } from '@/lib/format';
 import { spendingPower } from '@/lib/home';
 import { expenseBills, HouseholdData, toBillSchedule, useHouseholdData } from '@/lib/household-data';
-import { monthStart, spendingByCategory, totalsFor } from '@/lib/insights';
+import { monthInReview, monthStart, spendingByCategory, totalsFor } from '@/lib/insights';
 import { addDays, daysBetween, dueDates, monthlyAmount, today } from '@/lib/schedule';
 import { billEmoji, categoryEmoji, tint } from '@/lib/visuals';
 
@@ -48,10 +59,14 @@ export default function Home() {
   const { data, loading, error, reload } = useHouseholdData();
   const extra = useQuery(
     async () => {
-      const [goals, recent] = await Promise.all([fetchGoals(), fetchTransactions({ limit: 8 })]);
-      return { goals, recent };
+      const [goals, recent, toReview] = await Promise.all([
+        fetchGoals(),
+        fetchTransactions({ limit: 8 }),
+        fetchToReview().catch(() => []),
+      ]);
+      return { goals, recent, toReview };
     },
-    { goals: [] as Goal[], recent: [] as Awaited<ReturnType<typeof fetchTransactions>> },
+    { goals: [] as Goal[], recent: [] as Awaited<ReturnType<typeof fetchTransactions>>, toReview: [] as Transaction[] },
     '',
     'home',
   );
@@ -60,6 +75,7 @@ export default function Home() {
       data={data}
       goals={extra.data.goals}
       recent={extra.data.recent}
+      toReview={extra.data.toReview}
       householdName={household?.name ?? null}
       loading={loading || extra.loading}
       error={error ?? extra.error}
@@ -75,6 +91,7 @@ export function HomeView({
   data,
   goals,
   recent,
+  toReview = [],
   householdName,
   loading,
   error,
@@ -83,6 +100,8 @@ export function HomeView({
   data: HouseholdData;
   goals: Goal[];
   recent: Awaited<ReturnType<typeof fetchTransactions>>;
+  /** New transactions waiting for a quick look. */
+  toReview?: Transaction[];
   householdName: string | null;
   loading: boolean;
   error: string | null;
@@ -295,6 +314,14 @@ export function HomeView({
             </Card>
           </>
           <>
+            <ReviewQueue items={toReview} categories={data.categories} onChanged={reload} />
+            {/* The first week of a month: how last month went. */}
+            {new Date().getDate() <= 7 && data.flows.some((f) => f.month === monthStart(new Date(), -1)) && (
+              <MonthReviewCard
+                review={monthInReview(data.flows, data.categories, monthStart(new Date(), -1))}
+                categories={data.categories}
+              />
+            )}
             {/* Recent transactions */}
             <SectionHeader title="Recent transactions" action="All" onAction={() => router.push('/transactions')} />
             <Card style={{ paddingVertical: 4 }}>

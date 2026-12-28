@@ -35,10 +35,14 @@ export default function Transactions() {
   const month = useMonth();
   const range = monthRange(month.year, month.index);
   const monthKey = range.from.slice(0, 8) + '01';
-  const params = useLocalSearchParams<{ q?: string }>();
+  const params = useLocalSearchParams<{ q?: string; review?: string }>();
   const [search, setSearch] = useState(params.q ?? '');
   const [account, setAccount] = useState<string | null>(null);
   const [onlyCat, setOnlyCat] = useState<string | null | undefined>(undefined);
+  const [onlyReview, setOnlyReview] = useState(params.review === '1');
+  useEffect(() => {
+    if (params.review === '1') setOnlyReview(true);
+  }, [params.review]);
   useEffect(() => {
     if (params.q) setSearch(params.q);
   }, [params.q]);
@@ -95,6 +99,7 @@ export default function Transactions() {
     (t) =>
       (!day || t.date === day) &&
       (onlyCat === undefined || t.category_id === onlyCat) &&
+      (!onlyReview || !t.reviewed) &&
       (!q ||
         t.description.toLowerCase().includes(q) ||
         (t.merchant ?? '').toLowerCase().includes(q) ||
@@ -121,6 +126,11 @@ export default function Transactions() {
       </Row>
       <MonthPicker month={month} />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
+        <Chip
+          label={`🔵 To review (${visible.filter((t) => !t.reviewed).length})`}
+          selected={onlyReview}
+          onPress={() => setOnlyReview(!onlyReview)}
+        />
         <Chip label="All accounts" selected={!account} onPress={() => setAccount(null)} />
         {data.accounts
           .filter((a) => !a.hidden && (a.type === 'depository' || a.type === 'credit'))
@@ -260,6 +270,7 @@ export default function Transactions() {
                               <IconBubble emoji={categoryEmoji(cat)} color={cat?.color ?? c.textMuted} />
                               <View style={{ flexShrink: 1, gap: 2 }}>
                                 <T numberOfLines={1} style={t.excluded ? { opacity: 0.5 } : undefined}>
+                                  {!t.reviewed && <T color={c.accent}>● </T>}
                                   {t.merchant || t.description}
                                 </T>
                                 <T variant="small" numberOfLines={1}>

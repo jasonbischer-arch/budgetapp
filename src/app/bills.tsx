@@ -4,6 +4,7 @@
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
+import { BillCalendar } from '@/components/bill-calendar';
 import { Columns } from '@/components/charts';
 import { BillsView } from '@/components/plan-views';
 import { Card, Divider, ErrorText, Input, Row, Screen, SectionHeader, Segmented, Split, T } from '@/components/ui';
@@ -11,7 +12,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { debtPlan } from '@/lib/debt';
 import { duration, money, moneyWhole, monthYear } from '@/lib/format';
-import { debtDetails, HouseholdData, useHouseholdData } from '@/lib/household-data';
+import { debtDetails, HouseholdData, periodBills, useHouseholdData } from '@/lib/household-data';
 import { today } from '@/lib/schedule';
 
 export default function Bills() {
@@ -20,7 +21,11 @@ export default function Bills() {
     <Screen refreshing={loading} onRefresh={reload} wide>
       <ErrorText message={error} />
       <Split max={2}>
-        <DebtPlanner data={data} />
+        <>
+          <SectionHeader title="Bills calendar" />
+          <BillCalendar bills={periodBills(data)} payments={data.recent} />
+          <DebtPlanner data={data} />
+        </>
         <BillsView data={data} reload={reload} />
       </Split>
     </Screen>

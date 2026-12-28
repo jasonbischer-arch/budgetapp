@@ -117,3 +117,22 @@ assert(paycheckSplit({ typicalAfterBills: 200, variablePerMonth: 1300, checksPer
   const h = cashFlowHistory(rows, new Date("2026-11-26T12:00:00"), "2026-09-01");
   assert(h.length === 2 && h[0].month === "2026-09-01" && h[0].net === 800 && h[1].net === -600, "cash flow per past month (this month left out): " + JSON.stringify(h.map((x) => x.net)));
 }
+
+{
+  const { monthInReview } = await import("../src/lib/insights.ts");
+  const R = (month: string, flow: string, category_id: string | null, total: number) => ({ month, flow, category_id, bill_id: null, total, n: 1 }) as never;
+  const rows = [
+    R("2026-09-01", "spending", "dine", -300), R("2026-10-01", "spending", "dine", -300), R("2026-09-01", "spending", "groc", -1000), R("2026-10-01", "spending", "groc", -1000), R("2026-11-01", "spending", "dine", -300),
+    R("2026-11-01", "income", null, 9000), R("2026-11-01", "spending", "groc", -1000),
+    R("2026-12-01", "income", null, 9500), R("2026-12-01", "spending", "dine", -520), R("2026-12-01", "spending", "groc", -980), R("2026-12-01", "saved", null, -500),
+  ];
+  const cats = [
+    { id: "dine", name: "Dining", kind: "expense", provider_categories: [], monthly_budget: 400 },
+    { id: "groc", name: "Groceries", kind: "expense", provider_categories: [], monthly_budget: 1100 },
+  ] as never;
+  const r = monthInReview(rows, cats, "2026-12-01");
+  assert(r.income === 9500 && r.spent === 1500 && r.saved === 500 && r.net === 8000, "month in review totals: in, spent, saved, net");
+  assert(r.spentChange === 200, "spent $200 more than the month before");
+  assert(r.biggestJump?.categoryId === "dine" && r.biggestJump.usual === 300, "dining is the biggest jump: $520 vs its usual $300");
+  assert(r.budgets.under === 1 && r.budgets.over === 1, "one budget kept, one over");
+}

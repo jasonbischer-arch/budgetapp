@@ -598,3 +598,56 @@ export function cashFlowHistory(rows: FlowRowLike[], now: Date, firstDate: strin
       return { month, income: t.income, spent: t.spent, net: t.net };
     });
 }
+
+export interface MonthReview {
+  month: string;
+  income: number;
+  spent: number;
+  saved: number;
+  net: number;
+  /** Spent vs the month before (positive = spent more). */
+  spentChange: number | null;
+  top: { categoryId: string | null; amount: number }[];
+  /** The category furthest above its usual (3-month average), if any is up by $25+. */
+  biggestJump: { categoryId: string | null; amount: number; usual: number } | null;
+  budgets: { under: number; over: number };
+}
+
+/** A month at a glance: what came in, what went out, and what stood out. */
+export function monthInReview(rows: FlowRowLike[], categories: CategoryLike[], month: string): MonthReview {
+  const d = new Date(month + 'T12:00:00');
+  const prev = monthStart(d, -1);
+  const before = new Set([monthStart(d, -1), monthStart(d, -2), monthStart(d, -3)]);
+  const t = totalsFor(rows, new Set([month]));
+  const p = totalsFor(rows, new Set([prev]));
+  const hasPrev = rows.some((r) => r.month === prev);
+  const spending = spendingByCategory(rows, new Set([month]));
+  const months = [...before].filter((m) => rows.some((r) => r.month === m)).length || 1;
+  const usual = new Map(spendingByCategory(rows, before).map((x) => [x.categoryId, x.amount / months]));
+  let biggestJump: MonthReview['biggestJump'] = null;
+  for (const x of spending) {
+    const u = usual.get(x.categoryId) ?? 0;
+    if (x.amount - u >= 25 && (!biggestJump || x.amount - u > biggestJump.amount - biggestJump.usual)) {
+      biggestJump = { categoryId: x.categoryId, amount: x.amount, usual: u };
+    }
+  }
+  const spentBy = new Map(spending.map((x) => [x.categoryId, x.amount]));
+  let under = 0;
+  let over = 0;
+  for (const c of categories) {
+    if (c.kind !== 'expense' || c.monthly_budget == null) continue;
+    if ((spentBy.get(c.id) ?? 0) > c.monthly_budget) over++;
+    else under++;
+  }
+  return {
+    month,
+    income: t.income,
+    spent: t.spent,
+    saved: t.saved,
+    net: t.net,
+    spentChange: hasPrev ? t.spent - p.spent : null,
+    top: spending.slice(0, 3),
+    biggestJump,
+    budgets: { under, over },
+  };
+}
