@@ -72,7 +72,7 @@ import { billEmoji, categoryEmoji } from '@/lib/visuals';
 // Month: where every dollar goes each month
 // ---------------------------------------------------------------------------
 
-export function MonthView({ data }: { data: HouseholdData }) {
+export function MonthView({ data, details = false }: { data: HouseholdData; details?: boolean }) {
   const c = useTheme();
   const { household } = useAuth();
   const cf = monthlyCashFlow(data, household);
@@ -94,6 +94,8 @@ export function MonthView({ data }: { data: HouseholdData }) {
 
   return (
     <>
+      {!details && (
+      <>
       <Card>
         <T variant="heading">Where every dollar goes each month</T>
         <T variant="small">
@@ -129,6 +131,8 @@ export function MonthView({ data }: { data: HouseholdData }) {
           onPress={() => router.push('/expenses/variable')}
         />
       </Row>
+      </>
+      )}
 
       <Card>
         <T variant="heading">Biggest fixed bills</T>

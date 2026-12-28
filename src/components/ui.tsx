@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { Children, ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -16,6 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MaxContentWidth, Radius, Spacing } from '@/constants/theme';
+import { useLayout } from '@/hooks/use-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { tint } from '@/lib/visuals';
 
@@ -24,14 +25,20 @@ export function Screen({
   refreshing,
   onRefresh,
   scroll = true,
+  wide = false,
 }: {
   children: ReactNode;
   refreshing?: boolean;
   onRefresh?: () => void;
   scroll?: boolean;
+  /** Main tabs: use the whole width of an iPad or computer screen. */
+  wide?: boolean;
 }) {
   const c = useTheme();
-  const inner = <View style={styles.content}>{children}</View>;
+  const layout = useLayout();
+  const maxWidth = wide ? (layout.size === 'desktop' ? 1560 : 1100) : MaxContentWidth;
+  const pad = layout.size === 'desktop' ? Spacing.xl + 4 : layout.size === 'tablet' ? Spacing.xl : Spacing.lg;
+  const inner = <View style={[styles.content, { maxWidth, padding: pad }]}>{children}</View>;
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: c.background }]}>
       {scroll ? (
@@ -86,6 +93,45 @@ export function Card({ children, style }: { children: ReactNode; style?: ViewSty
         style,
       ]}>
       {children}
+    </View>
+  );
+}
+
+/**
+ * Sections side by side on an iPad or computer, stacked on a phone. Each
+ * child is one column (its cards stack inside it). With more children than
+ * the screen has room for, they wrap into the columns in turn.
+ */
+export function Split({ children, max = 3 }: { children: ReactNode; max?: number }) {
+  const layout = useLayout();
+  const parts = Children.toArray(children);
+  const n = Math.max(1, Math.min(layout.columns, max, parts.length));
+  if (n === 1) {
+    return (
+      <>
+        {parts.map((p, i) => (
+          <View key={i} style={{ gap: Spacing.lg }}>
+            {p}
+          </View>
+        ))}
+      </>
+    );
+  }
+  const cols: ReactNode[][] = Array.from({ length: n }, () => []);
+  // One part per column; any extra go into the columns from the right (the
+  // first column usually holds the tallest, most important cards).
+  parts.forEach((p, i) => cols[i < n ? i : n - 1 - ((i - n) % n)].push(p));
+  return (
+    <View style={{ flexDirection: 'row', gap: Spacing.lg, alignItems: 'flex-start' }}>
+      {cols.map((col, i) => (
+        <View key={i} style={{ flex: 1, minWidth: 0, gap: Spacing.lg }}>
+          {col.map((p, j) => (
+            <View key={j} style={{ gap: Spacing.lg }}>
+              {p}
+            </View>
+          ))}
+        </View>
+      ))}
     </View>
   );
 }

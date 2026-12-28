@@ -6,7 +6,19 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { Columns, Legend, StackedColumns } from '@/components/charts';
-import { Card, Chip, ErrorText, IconBubble, MeterRow, Row, Screen, SectionHeader, Segmented, T } from '@/components/ui';
+import {
+  Card,
+  Chip,
+  ErrorText,
+  IconBubble,
+  MeterRow,
+  Row,
+  Screen,
+  SectionHeader,
+  Segmented,
+  Split,
+  T,
+} from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { fetchAccounts, fetchCategories, fetchFlowTxns, FlowTxn, useQuery } from '@/lib/data';
@@ -41,7 +53,11 @@ export default function Reports() {
       const [txns, accounts, categories] = await Promise.all([fetchFlowTxns(from), fetchAccounts(), fetchCategories()]);
       return { txns, accounts, categories };
     },
-    { txns: [] as FlowTxn[], accounts: [] as Awaited<ReturnType<typeof fetchAccounts>>, categories: [] as Awaited<ReturnType<typeof fetchCategories>> },
+    {
+      txns: [] as FlowTxn[],
+      accounts: [] as Awaited<ReturnType<typeof fetchAccounts>>,
+      categories: [] as Awaited<ReturnType<typeof fetchCategories>>,
+    },
     from,
     `reports:${from}`,
   );
@@ -78,7 +94,11 @@ export default function Reports() {
   const mLabel = (m: string) => monthShort(Number(m.slice(5, 7)));
 
   // Grouped lists.
-  const byCategory = groupBy(spending, (t) => t.category_id ?? 'none').map(([k, xs]) => ({ k, amount: -sum(xs), n: xs.length }));
+  const byCategory = groupBy(spending, (t) => t.category_id ?? 'none').map(([k, xs]) => ({
+    k,
+    amount: -sum(xs),
+    n: xs.length,
+  }));
   const byPlace = (xs: FlowTxn[], sign: 1 | -1) =>
     groupBy(xs, place)
       .map(([k, ys]) => ({ k, amount: sign * sum(ys), n: ys.length }))
@@ -99,20 +119,22 @@ export default function Reports() {
   }, [range, rows.length, account, category]);
 
   return (
-    <Screen refreshing={loading} onRefresh={reload}>
+    <Screen refreshing={loading} onRefresh={reload} wide>
       <T variant="title" style={{ marginTop: Spacing.sm }}>
         Reports
       </T>
-      <Segmented
-        options={[
-          { value: 'cashflow', label: 'Cash flow' },
-          { value: 'spending', label: 'Spending' },
-          { value: 'income', label: 'Income' },
-        ]}
-        value={view}
-        onChange={setView}
-      />
-      <Segmented options={RANGES} value={range} onChange={setRange} />
+      <Split max={2}>
+        <Segmented
+          options={[
+            { value: 'cashflow', label: 'Cash flow' },
+            { value: 'spending', label: 'Spending' },
+            { value: 'income', label: 'Income' },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+        <Segmented options={RANGES} value={range} onChange={setRange} />
+      </Split>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
         <Chip label="All accounts" selected={!account} onPress={() => setAccount(null)} />
         {accounts.map((a) => (
@@ -143,7 +165,12 @@ export default function Reports() {
         ].map((x) => (
           <Card key={x.k} style={{ flex: 1, gap: 2, padding: Spacing.md }}>
             <T variant="small">{x.k}</T>
-            <T variant="money" color={x.color} style={{ fontSize: 18, fontWeight: '700' }} numberOfLines={1} adjustsFontSizeToFit>
+            <T
+              variant="money"
+              color={x.color}
+              style={{ fontSize: 18, fontWeight: '700' }}
+              numberOfLines={1}
+              adjustsFontSizeToFit>
               {moneyWhole(x.v)}
             </T>
             {Number(range) > 1 && <T variant="small">{moneyWhole(x.v / Number(range))}/mo</T>}
@@ -152,7 +179,7 @@ export default function Reports() {
       </Row>
 
       {view === 'cashflow' && (
-        <>
+        <Split max={2}>
           <Card>
             <T variant="heading">Money in vs out</T>
             {range === '1' ? (
@@ -215,11 +242,11 @@ export default function Reports() {
               </T>
             )}
           </Card>
-        </>
+        </Split>
       )}
 
       {view === 'spending' && (
-        <>
+        <Split>
           <Card>
             <T variant="heading">{range === '1' ? 'Spending each day' : 'Spending by month'}</T>
             {range === '1' ? (
@@ -237,57 +264,73 @@ export default function Reports() {
             ) : (
               <Columns
                 height={110}
-                data={perMonth.map((m) => ({ key: m.month, label: mLabel(m.month), value: Math.max(0, m.spent), color: c.spend }))}
+                data={perMonth.map((m) => ({
+                  key: m.month,
+                  label: mLabel(m.month),
+                  value: Math.max(0, m.spent),
+                  color: c.spend,
+                }))}
                 target={totalOut / Number(range)}
               />
             )}
             <Legend items={[{ label: 'Average', color: c.text, dashed: true }]} />
           </Card>
-          <SectionHeader title="By category" />
-          <Card>
-            {byCategory.length === 0 && <T variant="muted">No spending.</T>}
-            {byCategory
-              .sort((a, b) => b.amount - a.amount)
-              .map(({ k, amount, n }) => {
-                const cat = k === 'none' ? undefined : catById.get(k);
-                return (
-                  <MeterRow
-                    key={k}
-                    label={cat?.name ?? 'Uncategorized'}
-                    icon={categoryEmoji(cat)}
-                    color={cat?.color}
-                    value={amount}
-                    max={byCategory[0] ? Math.max(...byCategory.map((x) => x.amount)) : 1}
-                    figure={money(amount)}
-                    detail={`${n} transaction${n === 1 ? '' : 's'} · ${totalOut > 0 ? Math.round((amount / totalOut) * 100) : 0}%${Number(range) > 1 ? ` · ${money(amount / Number(range))}/mo` : ''}`}
-                    onPress={() => setCategory(k === 'none' ? null : k)}
-                  />
-                );
-              })}
-          </Card>
-          <SectionHeader title="Top places" />
-          <PlaceList items={byPlace(spending, -1)} />
-        </>
+          <>
+            <SectionHeader title="By category" />
+            <Card>
+              {byCategory.length === 0 && <T variant="muted">No spending.</T>}
+              {byCategory
+                .sort((a, b) => b.amount - a.amount)
+                .map(({ k, amount, n }) => {
+                  const cat = k === 'none' ? undefined : catById.get(k);
+                  return (
+                    <MeterRow
+                      key={k}
+                      label={cat?.name ?? 'Uncategorized'}
+                      icon={categoryEmoji(cat)}
+                      color={cat?.color}
+                      value={amount}
+                      max={byCategory[0] ? Math.max(...byCategory.map((x) => x.amount)) : 1}
+                      figure={money(amount)}
+                      detail={`${n} transaction${n === 1 ? '' : 's'} · ${totalOut > 0 ? Math.round((amount / totalOut) * 100) : 0}%${Number(range) > 1 ? ` · ${money(amount / Number(range))}/mo` : ''}`}
+                      onPress={() => setCategory(k === 'none' ? null : k)}
+                    />
+                  );
+                })}
+            </Card>
+          </>
+          <>
+            <SectionHeader title="Top places" />
+            <PlaceList items={byPlace(spending, -1)} />
+          </>
+        </Split>
       )}
 
       {view === 'income' && (
-        <>
+        <Split max={2}>
           <Card>
             <T variant="heading">Income by month</T>
             <Columns
               height={110}
-              data={perMonth.map((m) => ({ key: m.month, label: mLabel(m.month), value: Math.max(0, m.income), color: c.saveColor }))}
+              data={perMonth.map((m) => ({
+                key: m.month,
+                label: mLabel(m.month),
+                value: Math.max(0, m.income),
+                color: c.saveColor,
+              }))}
               target={totalIn / Number(range)}
             />
             <Legend items={[{ label: 'Average', color: c.text, dashed: true }]} />
           </Card>
-          <SectionHeader title="Where it came from" />
-          <PlaceList items={byPlace(income, 1)} positive />
-          <T variant="small">
-            Deposit that isn&apos;t really income (a refund, money from family)? Open it in Transactions and choose
-            &quot;Don&apos;t count it&quot;.
-          </T>
-        </>
+          <>
+            <SectionHeader title="Where it came from" />
+            <PlaceList items={byPlace(income, 1)} positive />
+            <T variant="small">
+              Deposit that isn&apos;t really income (a refund, money from family)? Open it in Transactions and choose
+              &quot;Don&apos;t count it&quot;.
+            </T>
+          </>
+        </Split>
       )}
     </Screen>
   );

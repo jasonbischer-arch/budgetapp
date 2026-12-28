@@ -2,6 +2,7 @@ import { SymbolView } from 'expo-symbols';
 import { Tabs } from 'expo-router/js-tabs';
 import type { ColorValue } from 'react-native';
 
+import { useLayout } from '@/hooks/use-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 type IconName = { ios: string; android: string; web: string };
@@ -14,10 +15,16 @@ function icon(name: IconName) {
 
 export default function TabsLayout() {
   const c = useTheme();
+  const layout = useLayout();
+  // On a computer the tabs become a sidebar, leaving the full height for content.
+  const side = layout.size === 'desktop';
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
+        tabBarPosition: side ? 'left' : 'bottom',
+        tabBarVariant: side ? 'material' : 'uikit',
+        tabBarLabelPosition: layout.wide ? 'beside-icon' : 'below-icon',
         tabBarActiveTintColor: c.primary,
         tabBarInactiveTintColor: c.textSecondary,
         tabBarStyle: { backgroundColor: c.card, borderTopColor: c.border },

@@ -18,6 +18,7 @@ import {
   Row,
   Screen,
   SectionHeader,
+  Split,
   T,
 } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
@@ -150,11 +151,11 @@ export function HomeView({
   const noAccounts = !loading && data.accounts.length === 0;
 
   return (
-    <Screen refreshing={loading} onRefresh={reload}>
+    <Screen refreshing={loading} onRefresh={reload} wide>
       <Row style={{ justifyContent: 'space-between', marginTop: Spacing.sm }}>
         <View style={{ gap: 2, flexShrink: 1 }}>
           <T variant="muted">{greeting()}</T>
-          <T variant="title" numberOfLines={1}>
+          <T variant="title" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
             {householdName ?? 'Home'}
           </T>
         </View>
@@ -164,7 +165,10 @@ export function HomeView({
             accessibilityRole="button"
             accessibilityLabel={theme.scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             hitSlop={8}
-            style={({ pressed }) => [styles.round, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
+            style={({ pressed }) => [
+              styles.round,
+              { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 },
+            ]}>
             <T style={{ fontSize: 17 }}>{theme.scheme === 'dark' ? '☀️' : '🌙'}</T>
           </Pressable>
           <Pressable
@@ -172,7 +176,10 @@ export function HomeView({
             accessibilityRole="button"
             accessibilityLabel="Banks and settings"
             hitSlop={8}
-            style={({ pressed }) => [styles.pill, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
+            style={({ pressed }) => [
+              styles.pill,
+              { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 },
+            ]}>
             <T style={{ fontWeight: '700' }}>🏦 Banks</T>
           </Pressable>
         </Row>
@@ -186,178 +193,214 @@ export function HomeView({
           <Button title="Connect a bank" onPress={() => router.push('/accounts')} />
         </Card>
       ) : (
-        <>
-          {/* Balances */}
-          <GradientCard colors={c.gradMoney}>
-            <T color={c.heroMuted} style={styles.heroLabel}>
-              LEFT OVER AFTER CARDS
-            </T>
-            <T color={c.heroText} style={styles.heroValue} numberOfLines={1} adjustsFontSizeToFit>
-              {moneyWhole(leftOver)}
-            </T>
-            <View style={[styles.heroDivider, { backgroundColor: c.heroMuted }]} />
-            <Row style={{ justifyContent: 'space-between' }}>
-              {[
-                { k: 'Checking', v: checkingTotal },
-                { k: 'Savings', v: savingsTotal },
-                { k: 'Cards owed', v: -cardsOwed },
-              ].map((x) => (
-                <View key={x.k}>
-                  <T color={c.heroMuted} style={{ fontSize: 12 }}>
-                    {x.k}
-                  </T>
-                  <T color={c.heroText} style={styles.heroSub}>
-                    {x.v < 0 ? '−' : ''}
-                    {moneyWhole(Math.abs(x.v))}
+        <Split>
+          <>
+            {/* Balances */}
+            <GradientCard colors={c.gradMoney}>
+              <T color={c.heroMuted} style={styles.heroLabel}>
+                LEFT OVER AFTER CARDS
+              </T>
+              <T color={c.heroText} style={styles.heroValue} numberOfLines={1} adjustsFontSizeToFit>
+                {moneyWhole(leftOver)}
+              </T>
+              <View style={[styles.heroDivider, { backgroundColor: c.heroMuted }]} />
+              <Row style={{ justifyContent: 'space-between' }}>
+                {[
+                  { k: 'Checking', v: checkingTotal },
+                  { k: 'Savings', v: savingsTotal },
+                  { k: 'Cards owed', v: -cardsOwed },
+                ].map((x) => (
+                  <View key={x.k}>
+                    <T color={c.heroMuted} style={{ fontSize: 12 }}>
+                      {x.k}
+                    </T>
+                    <T color={c.heroText} style={styles.heroSub}>
+                      {x.v < 0 ? '−' : ''}
+                      {moneyWhole(Math.abs(x.v))}
+                    </T>
+                  </View>
+                ))}
+              </Row>
+            </GradientCard>
+
+            <CheckingRoles checking={checking} all={data.accounts} onChange={reload} />
+
+            {/* Spend per day */}
+            <Card style={{ borderColor: c.spend, borderWidth: 1.5 }}>
+              <T variant="small" style={{ fontWeight: '700', letterSpacing: 0.6 }}>
+                YOU CAN SPEND
+              </T>
+              <Row style={{ alignItems: 'flex-end', gap: Spacing.sm }}>
+                <T variant="money" color={c.spend} style={{ fontSize: 40, fontWeight: '800' }}>
+                  {moneyWhole(power.perDay)}
+                </T>
+                <T variant="muted" style={{ marginBottom: 8 }}>
+                  a day for {power.days} day{power.days === 1 ? '' : 's'}
+                </T>
+              </Row>
+              <T>
+                {power.nextPayday
+                  ? `Next paycheck ${weekday(power.nextPayday)}, ${shortDate(power.nextPayday)} (${power.payers.join(' + ')}) · in ${daysBetween(t, power.nextPayday)} day${daysBetween(t, power.nextPayday) === 1 ? '' : 's'}`
+                  : 'Add your paychecks to count the days to payday.'}
+              </T>
+              <MoneyBar
+                segments={[
+                  ...(power.billsFromSpending
+                    ? [{ key: 'bills', label: 'Bills due before payday', value: power.billsTotal, color: c.billColor }]
+                    : []),
+                  {
+                    key: 'spend',
+                    label: 'To spend',
+                    value: Math.max(0, power.toSpend),
+                    color: c.spend,
+                    note: `${money(power.perDay)}/day`,
+                  },
+                ]}
+                total={
+                  power.billsFromSpending
+                    ? Math.max(power.available, power.billsTotal)
+                    : Math.max(power.available, 0.01)
+                }
+              />
+              <T variant="small">
+                From {power.spendingAccount ? power.spendingAccount.name : 'all your checking'} (
+                {money(power.available)}
+                {power.billsFromSpending && power.billsTotal > 0
+                  ? `, minus ${money(power.billsTotal)} in bills due first`
+                  : ''}
+                ) ÷ {power.days} days.
+                {power.toSpend < 0 ? ` That's ${money(-power.toSpend)} short before payday.` : ''}
+              </T>
+              {power.billsAccount && (
+                <View
+                  style={[
+                    styles.note,
+                    { backgroundColor: power.billsShort > 0 ? c.warningSoft : tint(c.positive, 0.12) },
+                  ]}>
+                  <T
+                    variant="small"
+                    color={power.billsShort > 0 ? c.warning : c.positive}
+                    style={{ fontWeight: '700' }}>
+                    {power.billsShort > 0
+                      ? `⚠️ ${power.billsAccount.name} is ${money(power.billsShort)} short for the ${money(power.billsTotal)} in bills due before payday`
+                      : `✓ ${power.billsAccount.name} covers the ${money(power.billsTotal)} in bills due before payday`}
                   </T>
                 </View>
-              ))}
-            </Row>
-          </GradientCard>
-
-          <CheckingRoles checking={checking} all={data.accounts} onChange={reload} />
-
-          {/* Spend per day */}
-          <Card style={{ borderColor: c.spend, borderWidth: 1.5 }}>
-            <T variant="small" style={{ fontWeight: '700', letterSpacing: 0.6 }}>
-              YOU CAN SPEND
-            </T>
-            <Row style={{ alignItems: 'flex-end', gap: Spacing.sm }}>
-              <T variant="money" color={c.spend} style={{ fontSize: 40, fontWeight: '800' }}>
-                {moneyWhole(power.perDay)}
-              </T>
-              <T variant="muted" style={{ marginBottom: 8 }}>
-                a day for {power.days} day{power.days === 1 ? '' : 's'}
-              </T>
-            </Row>
-            <T>
-              {power.nextPayday
-                ? `Next paycheck ${weekday(power.nextPayday)}, ${shortDate(power.nextPayday)} (${power.payers.join(' + ')}) · in ${daysBetween(t, power.nextPayday)} day${daysBetween(t, power.nextPayday) === 1 ? '' : 's'}`
-                : 'Add your paychecks to count the days to payday.'}
-            </T>
-            <MoneyBar
-              segments={[
-                ...(power.billsFromSpending
-                  ? [{ key: 'bills', label: 'Bills due before payday', value: power.billsTotal, color: c.billColor }]
-                  : []),
-                { key: 'spend', label: 'To spend', value: Math.max(0, power.toSpend), color: c.spend, note: `${money(power.perDay)}/day` },
-              ]}
-              total={power.billsFromSpending ? Math.max(power.available, power.billsTotal) : Math.max(power.available, 0.01)}
-            />
-            <T variant="small">
-              From {power.spendingAccount ? power.spendingAccount.name : 'all your checking'} ({money(power.available)}
-              {power.billsFromSpending && power.billsTotal > 0 ? `, minus ${money(power.billsTotal)} in bills due first` : ''}
-              ) ÷ {power.days} days.
-              {power.toSpend < 0 ? ` That's ${money(-power.toSpend)} short before payday.` : ''}
-            </T>
-            {power.billsAccount && (
-              <View style={[styles.note, { backgroundColor: power.billsShort > 0 ? c.warningSoft : tint(c.positive, 0.12) }]}>
-                <T variant="small" color={power.billsShort > 0 ? c.warning : c.positive} style={{ fontWeight: '700' }}>
-                  {power.billsShort > 0
-                    ? `⚠️ ${power.billsAccount.name} is ${money(power.billsShort)} short for the ${money(power.billsTotal)} in bills due before payday`
-                    : `✓ ${power.billsAccount.name} covers the ${money(power.billsTotal)} in bills due before payday`}
+              )}
+              <Pressable onPress={() => router.push('/income')} accessibilityRole="button" hitSlop={6}>
+                <T variant="small" color={c.primary} style={{ fontWeight: '600' }}>
+                  Paychecks & commission ›
                 </T>
-              </View>
-            )}
-            <Pressable onPress={() => router.push('/income')} accessibilityRole="button" hitSlop={6}>
-              <T variant="small" color={c.primary} style={{ fontWeight: '600' }}>
-                Paychecks & commission ›
-              </T>
-            </Pressable>
-          </Card>
-
-          {/* Recent transactions */}
-          <SectionHeader title="Recent transactions" action="All" onAction={() => router.push('/transactions')} />
-          <Card style={{ paddingVertical: 4 }}>
-            {recent.length === 0 && (
-              <T variant="muted" style={{ paddingVertical: 12 }}>
-                {loading ? 'Loading…' : 'No transactions yet.'}
-              </T>
-            )}
-            {recent.map((tx, i) => {
-              const cat = tx.category_id ? catById.get(tx.category_id) : undefined;
-              return (
-                <View key={tx.id}>
-                  {i > 0 && <Divider />}
-                  <Pressable
-                    onPress={() => router.push({ pathname: '/transaction/[id]', params: { id: tx.id } })}
-                    style={({ pressed }) => [{ paddingVertical: 10 }, pressed && { opacity: 0.6 }]}>
-                    <Row style={{ justifyContent: 'space-between' }}>
-                      <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
-                        <IconBubble emoji={categoryEmoji(cat)} color={cat?.color ?? c.textMuted} size={32} />
-                        <View style={{ flexShrink: 1 }}>
-                          <T numberOfLines={1} style={tx.excluded ? { opacity: 0.5 } : undefined}>
-                            {tx.merchant || tx.description}
-                          </T>
-                          <T variant="small" numberOfLines={1}>
-                            {cat?.name ?? 'Uncategorized'} · {shortDate(tx.date)}
-                            {tx.excluded ? ' · not counted' : ''}
-                          </T>
-                        </View>
+              </Pressable>
+            </Card>
+          </>
+          <>
+            {/* Recent transactions */}
+            <SectionHeader title="Recent transactions" action="All" onAction={() => router.push('/transactions')} />
+            <Card style={{ paddingVertical: 4 }}>
+              {recent.length === 0 && (
+                <T variant="muted" style={{ paddingVertical: 12 }}>
+                  {loading ? 'Loading…' : 'No transactions yet.'}
+                </T>
+              )}
+              {recent.map((tx, i) => {
+                const cat = tx.category_id ? catById.get(tx.category_id) : undefined;
+                return (
+                  <View key={tx.id}>
+                    {i > 0 && <Divider />}
+                    <Pressable
+                      onPress={() => router.push({ pathname: '/transaction/[id]', params: { id: tx.id } })}
+                      style={({ pressed }) => [{ paddingVertical: 10 }, pressed && { opacity: 0.6 }]}>
+                      <Row style={{ justifyContent: 'space-between' }}>
+                        <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
+                          <IconBubble emoji={categoryEmoji(cat)} color={cat?.color ?? c.textMuted} size={32} />
+                          <View style={{ flexShrink: 1 }}>
+                            <T numberOfLines={1} style={tx.excluded ? { opacity: 0.5 } : undefined}>
+                              {tx.merchant || tx.description}
+                            </T>
+                            <T variant="small" numberOfLines={1}>
+                              {cat?.name ?? 'Uncategorized'} · {shortDate(tx.date)}
+                              {tx.excluded ? ' · not counted' : ''}
+                            </T>
+                          </View>
+                        </Row>
+                        <T variant="money" color={tx.amount > 0 ? c.positive : undefined}>
+                          {tx.amount > 0 ? '+' : ''}
+                          {money(tx.amount)}
+                        </T>
                       </Row>
-                      <T variant="money" color={tx.amount > 0 ? c.positive : undefined}>
-                        {tx.amount > 0 ? '+' : ''}
-                        {money(tx.amount)}
-                      </T>
-                    </Row>
-                  </Pressable>
-                </View>
-              );
-            })}
-          </Card>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </Card>
 
-          {/* This month */}
-          <SectionHeader title="Spending this month" action="Reports" onAction={() => router.push('/reports')} />
-          <Card>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <T variant="heading">{money(totals.spent)} spent</T>
-              <T variant="small">{money(totals.income)} came in</T>
-            </Row>
-            {plannedMonth > 0 && (
-              <>
-                <ProgressBar value={totals.spent / plannedMonth} color={totals.spent > plannedMonth ? c.negative : c.spend} />
-                <T variant="small">
-                  {totals.spent <= plannedMonth
-                    ? `${money(plannedMonth - totals.spent)} left of your ${money(plannedMonth)} monthly budget (bills + categories)`
-                    : `${money(totals.spent - plannedMonth)} over your ${money(plannedMonth)} monthly budget`}
+            {/* This month */}
+            <SectionHeader title="Spending this month" action="Reports" onAction={() => router.push('/reports')} />
+            <Card>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <T variant="heading">{money(totals.spent)} spent</T>
+                <T variant="small">{money(totals.income)} came in</T>
+              </Row>
+              {plannedMonth > 0 && (
+                <>
+                  <ProgressBar
+                    value={totals.spent / plannedMonth}
+                    color={totals.spent > plannedMonth ? c.negative : c.spend}
+                  />
+                  <T variant="small">
+                    {totals.spent <= plannedMonth
+                      ? `${money(plannedMonth - totals.spent)} left of your ${money(plannedMonth)} monthly budget (bills + categories)`
+                      : `${money(totals.spent - plannedMonth)} over your ${money(plannedMonth)} monthly budget`}
+                  </T>
+                </>
+              )}
+              {byCat.slice(0, 4).map(({ categoryId, amount }) => {
+                const cat = categoryId ? catById.get(categoryId) : undefined;
+                return (
+                  <MeterRow
+                    key={categoryId ?? 'none'}
+                    label={cat?.name ?? 'Uncategorized'}
+                    icon={categoryEmoji(cat)}
+                    color={cat?.color}
+                    value={amount}
+                    max={byCat[0].amount}
+                    limit={cat?.monthly_budget ?? null}
+                    figure={money(amount)}
+                    onPress={() =>
+                      router.push({ pathname: '/category/[id]', params: { id: categoryId ?? 'none', months: '1' } })
+                    }
+                  />
+                );
+              })}
+              <Button title="Budget" kind="secondary" onPress={() => router.push('/budget')} />
+            </Card>
+          </>
+          <>
+            {/* Recurring bills */}
+            <SectionHeader title="Upcoming bills" action="Bills & debt" onAction={() => router.push('/bills')} />
+            <Card style={{ gap: Spacing.sm }}>
+              {upcoming.length === 0 && (
+                <T variant="muted">
+                  No bills found yet. They&apos;re picked up from your bank activity, or add your own.
                 </T>
-              </>
-            )}
-            {byCat.slice(0, 4).map(({ categoryId, amount }) => {
-              const cat = categoryId ? catById.get(categoryId) : undefined;
-              return (
-                <MeterRow
-                  key={categoryId ?? 'none'}
-                  label={cat?.name ?? 'Uncategorized'}
-                  icon={categoryEmoji(cat)}
-                  color={cat?.color}
-                  value={amount}
-                  max={byCat[0].amount}
-                  limit={cat?.monthly_budget ?? null}
-                  figure={money(amount)}
-                  onPress={() => router.push({ pathname: '/category/[id]', params: { id: categoryId ?? 'none', months: '1' } })}
-                />
-              );
-            })}
-            <Button title="Budget" kind="secondary" onPress={() => router.push('/budget')} />
-          </Card>
-
-          {/* Recurring bills */}
-          <SectionHeader title="Upcoming bills" action="Bills & debt" onAction={() => router.push('/bills')} />
-          <Card style={{ gap: Spacing.sm }}>
-            {upcoming.length === 0 && (
-              <T variant="muted">No bills found yet. They&apos;re picked up from your bank activity, or add your own.</T>
-            )}
-            {upcoming.map((b) => (
-              <UpcomingBill key={b.id} bill={b} data={data} paid={paidFor(b.refId, b.date)} />
-            ))}
-            <Button title="Manage bills & debt" kind="secondary" onPress={() => router.push('/bills')} />
-          </Card>
-
-          {/* Goals */}
-          <SectionHeader title="Goals" action="+ New goal" onAction={() => router.push({ pathname: '/goal/[id]', params: { id: 'new' } })} />
-          <Goals goals={goals} />
-        </>
+              )}
+              {upcoming.map((b) => (
+                <UpcomingBill key={b.id} bill={b} data={data} paid={paidFor(b.refId, b.date)} />
+              ))}
+              <Button title="Manage bills & debt" kind="secondary" onPress={() => router.push('/bills')} />
+            </Card>
+          </>
+          <>
+            {/* Goals */}
+            <SectionHeader
+              title="Goals"
+              action="+ New goal"
+              onAction={() => router.push({ pathname: '/goal/[id]', params: { id: 'new' } })}
+            />
+            <Goals goals={goals} />
+          </>
+        </Split>
       )}
     </Screen>
   );
@@ -393,20 +436,28 @@ function CheckingRoles({ checking, all, onChange }: { checking: Account[]; all: 
           style={({ pressed }) => ({ opacity: pressed || busy === a.id ? 0.6 : 1 })}>
           <Row style={{ justifyContent: 'space-between' }}>
             <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
-              <IconBubble emoji={a.role === 'spending' ? '🛒' : a.role === 'bills' ? '🧾' : '🏦'} color={a.role === 'spending' ? c.spend : c.billColor} size={32} />
+              <IconBubble
+                emoji={a.role === 'spending' ? '🛒' : a.role === 'bills' ? '🧾' : '🏦'}
+                color={a.role === 'spending' ? c.spend : c.billColor}
+                size={32}
+              />
               <View style={{ flexShrink: 1 }}>
                 <T numberOfLines={1}>{label(a)}</T>
                 <Badge
-                  text={a.role === 'spending' ? 'FOR SPENDING' : a.role === 'bills' ? 'FOR BILLS & CARDS' : 'SET ROLE ›'}
+                  text={
+                    a.role === 'spending' ? 'FOR SPENDING' : a.role === 'bills' ? 'FOR BILLS & CARDS' : 'SET ROLE ›'
+                  }
                   tone={a.role ? 'primary' : 'neutral'}
                 />
               </View>
             </Row>
             <View style={{ alignItems: 'flex-end' }}>
               <T variant="money">{money(usable(a))}</T>
-              {a.balance_available != null && a.balance_ledger != null && Math.abs(a.balance_available - a.balance_ledger) > 0.5 && (
-                <T variant="small">{money(a.balance_ledger)} posted</T>
-              )}
+              {a.balance_available != null &&
+                a.balance_ledger != null &&
+                Math.abs(a.balance_available - a.balance_ledger) > 0.5 && (
+                  <T variant="small">{money(a.balance_ledger)} posted</T>
+                )}
             </View>
           </Row>
         </Pressable>

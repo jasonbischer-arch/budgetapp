@@ -6,7 +6,7 @@ import { View } from 'react-native';
 
 import { Columns } from '@/components/charts';
 import { BillsView } from '@/components/plan-views';
-import { Card, Divider, ErrorText, Input, Row, Screen, SectionHeader, Segmented, T } from '@/components/ui';
+import { Card, Divider, ErrorText, Input, Row, Screen, SectionHeader, Segmented, Split, T } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { debtPlan } from '@/lib/debt';
@@ -17,10 +17,12 @@ import { today } from '@/lib/schedule';
 export default function Bills() {
   const { data, loading, error, reload } = useHouseholdData();
   return (
-    <Screen refreshing={loading} onRefresh={reload}>
+    <Screen refreshing={loading} onRefresh={reload} wide>
       <ErrorText message={error} />
-      <DebtPlanner data={data} />
-      <BillsView data={data} reload={reload} />
+      <Split max={2}>
+        <DebtPlanner data={data} />
+        <BillsView data={data} reload={reload} />
+      </Split>
     </Screen>
   );
 }
@@ -106,17 +108,18 @@ function DebtPlanner({ data }: { data: HouseholdData }) {
           {extra > 0 && plan.months != null ? (
             <>
               <T style={{ fontWeight: '700' }} color={c.primary}>
-                {sooner != null && sooner > 0 ? `${duration(sooner)} sooner` : 'Same time'} · saves {money(Math.max(0, saved))} in
-                interest
+                {sooner != null && sooner > 0 ? `${duration(sooner)} sooner` : 'Same time'} · saves{' '}
+                {money(Math.max(0, saved))} in interest
               </T>
               <T variant="small">
-                Debt-free {endDate(plan.months)} instead of {endDate(base.months)}. Interest left: {money(plan.interest)}.
+                Debt-free {endDate(plan.months)} instead of {endDate(base.months)}. Interest left:{' '}
+                {money(plan.interest)}.
               </T>
             </>
           ) : (
             <T variant="small">
-              At your usual payments you&apos;re debt-free {endDate(base.months)}, paying {money(base.interest)} in interest.
-              Add an extra amount to see how much sooner.
+              At your usual payments you&apos;re debt-free {endDate(base.months)}, paying {money(base.interest)} in
+              interest. Add an extra amount to see how much sooner.
             </T>
           )}
         </View>
@@ -156,7 +159,6 @@ function DebtPlanner({ data }: { data: HouseholdData }) {
           <T variant="small">Debts without an interest rate are counted at 0%. Tap one below to add its rate.</T>
         )}
       </Card>
-      <SectionHeader title="All bills" />
     </>
   );
 }

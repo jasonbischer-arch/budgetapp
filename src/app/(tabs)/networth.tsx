@@ -13,6 +13,7 @@ import {
   Row,
   Screen,
   SectionHeader,
+  Split,
   Stat,
   T,
 } from '@/components/ui';
@@ -112,196 +113,221 @@ export default function NetWorth() {
   );
 
   return (
-    <Screen refreshing={loading} onRefresh={reload}>
+    <Screen refreshing={loading} onRefresh={reload} wide>
       <T variant="title" style={{ marginTop: Spacing.sm }}>
         Accounts
       </T>
       <ErrorText message={error} />
 
-      <GradientCard colors={c.gradWorth}>
-        <T color={c.heroMuted} style={styles.heroLabel}>
-          WHAT YOU OWN − WHAT YOU OWE
-        </T>
-        <T
-          color={c.heroText}
-          style={styles.heroValue}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          accessibilityLabel={`Net worth ${moneyWhole(netWorth)}`}>
-          {moneyWhole(netWorth)}
-        </T>
-        {change != null && (
-          <T color={c.heroMuted}>
-            {change >= 0 ? '▲' : '▼'} {moneyWhole(Math.abs(change))} since last month
-          </T>
-        )}
-        <View style={[styles.heroDivider, { backgroundColor: c.heroMuted }]} />
-        <Row style={{ justifyContent: 'space-between' }}>
-          <View>
-            <T color={c.heroMuted}>Assets</T>
-            <T color={c.heroText} style={styles.heroSub}>
-              {moneyWhole(totalAssets)}
-            </T>
-          </View>
-          <View style={{ alignItems: 'flex-end' }}>
-            <T color={c.heroMuted}>Debts</T>
-            <T color={c.heroText} style={styles.heroSub}>
-              {moneyWhole(totalDebts)}
-            </T>
-          </View>
-        </Row>
-      </GradientCard>
-
-      <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
-        <Stat label="Cash" icon="💵" accent={c.saveColor} value={moneyWhole(sumKind(assets, ['cash']))} />
-        <Stat label="Investments" icon="📈" accent={c.accent} value={moneyWhole(sumKind(assets, ['investment']))} />
-      </Row>
-      <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
-        <Stat label="Credit cards" icon="💳" accent={c.spend} value={moneyWhole(sumKind(debts, ['credit_card']))} color={c.negative} />
-        <Stat
-          label="Loans"
-          icon="🏦"
-          accent={c.billColor}
-          value={moneyWhole(sumKind(debts, ['mortgage', 'auto_loan', 'student_loan', 'loan', 'debt']))}
-          color={c.negative}
-          onPress={() => router.push('/bills')}
-        />
-      </Row>
-
-      <HistoryChart history={data.history} />
-
-      <SectionHeader title="Connected accounts" action="Banks" onAction={() => router.push('/accounts')} />
-      <ConnectedAccounts accounts={data.accounts} onChange={reload} />
-
-      {equity.length > 0 && (
+      <Split>
         <>
-          <SectionHeader title="Equity" />
-          {equity.map(({ asset, loan, equity: eq, plan }) => (
-            <Card key={asset.ref_id}>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <T variant="heading">{asset.name}</T>
-                <T variant="money" color={eq >= 0 ? c.positive : c.negative} style={{ fontSize: 18 }}>
-                  {moneyWhole(eq)}
-                </T>
-              </Row>
-              <T variant="small">
-                Worth {moneyWhole(asset.amount)} − {loan ? `${loan.name} ${moneyWhole(loan.amount)}` : 'loan'} owed
+          <GradientCard colors={c.gradWorth}>
+            <T color={c.heroMuted} style={styles.heroLabel}>
+              WHAT YOU OWN − WHAT YOU OWE
+            </T>
+            <T
+              color={c.heroText}
+              style={styles.heroValue}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              accessibilityLabel={`Net worth ${moneyWhole(netWorth)}`}>
+              {moneyWhole(netWorth)}
+            </T>
+            {change != null && (
+              <T color={c.heroMuted}>
+                {change >= 0 ? '▲' : '▼'} {moneyWhole(Math.abs(change))} since last month
               </T>
-              {plan?.months != null && plan.payoffDate && (
-                <T variant="small" color={c.positive} style={{ fontWeight: '600' }}>
-                  🏁 Paid off {monthYear(plan.payoffDate)} · {duration(plan.months)} to go
+            )}
+            <View style={[styles.heroDivider, { backgroundColor: c.heroMuted }]} />
+            <Row style={{ justifyContent: 'space-between' }}>
+              <View>
+                <T color={c.heroMuted}>Assets</T>
+                <T color={c.heroText} style={styles.heroSub}>
+                  {moneyWhole(totalAssets)}
                 </T>
-              )}
-              {asset.amount > 0 && (
-                <MeterRow
-                  label="You own"
-                  value={Math.max(0, eq)}
-                  max={asset.amount}
-                  figure={`${Math.round((Math.max(0, eq) / asset.amount) * 100)}%`}
-                />
-              )}
-            </Card>
-          ))}
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <T color={c.heroMuted}>Debts</T>
+                <T color={c.heroText} style={styles.heroSub}>
+                  {moneyWhole(totalDebts)}
+                </T>
+              </View>
+            </Row>
+          </GradientCard>
+
+          <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
+            <Stat label="Cash" icon="💵" accent={c.saveColor} value={moneyWhole(sumKind(assets, ['cash']))} />
+            <Stat label="Investments" icon="📈" accent={c.accent} value={moneyWhole(sumKind(assets, ['investment']))} />
+          </Row>
+          <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
+            <Stat
+              label="Credit cards"
+              icon="💳"
+              accent={c.spend}
+              value={moneyWhole(sumKind(debts, ['credit_card']))}
+              color={c.negative}
+            />
+            <Stat
+              label="Loans"
+              icon="🏦"
+              accent={c.billColor}
+              value={moneyWhole(sumKind(debts, ['mortgage', 'auto_loan', 'student_loan', 'loan', 'debt']))}
+              color={c.negative}
+              onPress={() => router.push('/bills')}
+            />
+          </Row>
+
+          <HistoryChart history={data.history} />
+          {debtRatio != null && (
+            <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
+              <Stat label="Debt-to-assets" value={`${Math.round(debtRatio * 100)}%`} sub="lower is better" />
+              <Stat
+                label="Liquid (cash + investments)"
+                value={moneyWhole(
+                  assets.filter((a) => a.kind === 'cash' || a.kind === 'investment').reduce((s, a) => s + a.amount, 0),
+                )}
+              />
+            </Row>
+          )}
         </>
-      )}
 
-      <SectionHeader title="What you own" action="+ Add" onAction={() => router.push('/asset/new')} />
-      <Card>
-        <MixBar groups={ASSET_GROUPS} items={assets} />
-        {assets.length === 0 && (
-          <T variant="muted">Connect bank and investment accounts, and add your home and vehicles.</T>
-        )}
-        {ASSET_GROUPS.map((g) => (
-          <Group key={g.kind} label={g.label} items={assets.filter((a) => a.kind === g.kind)} manualById={manualById} />
-        ))}
-        <Button
-          title="Add home, vehicle or other asset"
-          kind="secondary"
-          onPress={() => router.push('/asset/new')}
-        />
-        <T variant="small">Tap any item to edit or remove it.</T>
-      </Card>
-
-      <SectionHeader title="What you owe" action="+ Add" onAction={() => router.push({ pathname: '/bill/[id]', params: { id: 'new', debt: '1' } })} />
-      <Card>
-        <MixBar groups={DEBT_GROUPS} items={debts} />
-        {debts.length === 0 && <T variant="muted">No debts found. Nice. 🎉</T>}
-        {DEBT_GROUPS.map((g) => (
-          <Group key={g.kind} label={g.label} items={debts.filter((d) => d.kind === g.kind)} manualById={manualById} />
-        ))}
-        <Button
-          title="Add a loan or debt"
-          kind="secondary"
-          onPress={() => router.push({ pathname: '/bill/[id]', params: { id: 'new', debt: '1' } })}
-        />
-        <T variant="small">
-          Connected cards and loans update with each bank sync. Debts you add pay down every month
-          from their payment and interest rate. Tap any item to edit or remove it.
-        </T>
-      </Card>
-
-      {excluded.length > 0 && (
         <>
-          <SectionHeader title="Not counted" />
+          <SectionHeader title="Connected accounts" action="Banks" onAction={() => router.push('/accounts')} />
+          <ConnectedAccounts accounts={data.accounts} onChange={reload} />
+        </>
+
+        <>
+          {equity.length > 0 && (
+            <>
+              <SectionHeader title="Equity" />
+              {equity.map(({ asset, loan, equity: eq, plan }) => (
+                <Card key={asset.ref_id}>
+                  <Row style={{ justifyContent: 'space-between' }}>
+                    <T variant="heading">{asset.name}</T>
+                    <T variant="money" color={eq >= 0 ? c.positive : c.negative} style={{ fontSize: 18 }}>
+                      {moneyWhole(eq)}
+                    </T>
+                  </Row>
+                  <T variant="small">
+                    Worth {moneyWhole(asset.amount)} − {loan ? `${loan.name} ${moneyWhole(loan.amount)}` : 'loan'} owed
+                  </T>
+                  {plan?.months != null && plan.payoffDate && (
+                    <T variant="small" color={c.positive} style={{ fontWeight: '600' }}>
+                      🏁 Paid off {monthYear(plan.payoffDate)} · {duration(plan.months)} to go
+                    </T>
+                  )}
+                  {asset.amount > 0 && (
+                    <MeterRow
+                      label="You own"
+                      value={Math.max(0, eq)}
+                      max={asset.amount}
+                      figure={`${Math.round((Math.max(0, eq) / asset.amount) * 100)}%`}
+                    />
+                  )}
+                </Card>
+              ))}
+            </>
+          )}
+
+          <SectionHeader title="What you own" action="+ Add" onAction={() => router.push('/asset/new')} />
           <Card>
-            <T variant="small">Left out of net worth. Their transactions still count in your budgets.</T>
-            {excluded.map((a) => (
-              <Row key={a.id} style={{ justifyContent: 'space-between', gap: Spacing.sm }}>
-                <T variant="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-                  {a.nickname || `${a.name}${a.last_four ? ` ••${a.last_four}` : ''}`}
-                </T>
-                <Button
-                  title="Add back"
-                  kind="secondary"
-                  onPress={() => updateAccountNetWorth(a.id, { net_worth_excluded: false }).then(reload)}
-                />
-              </Row>
+            <MixBar groups={ASSET_GROUPS} items={assets} />
+            {assets.length === 0 && (
+              <T variant="muted">Connect bank and investment accounts, and add your home and vehicles.</T>
+            )}
+            {ASSET_GROUPS.map((g) => (
+              <Group
+                key={g.kind}
+                label={g.label}
+                items={assets.filter((a) => a.kind === g.kind)}
+                manualById={manualById}
+              />
             ))}
+            <Button
+              title="Add home, vehicle or other asset"
+              kind="secondary"
+              onPress={() => router.push('/asset/new')}
+            />
+            <T variant="small">Tap any item to edit or remove it.</T>
+          </Card>
+
+          <SectionHeader
+            title="What you owe"
+            action="+ Add"
+            onAction={() => router.push({ pathname: '/bill/[id]', params: { id: 'new', debt: '1' } })}
+          />
+          <Card>
+            <MixBar groups={DEBT_GROUPS} items={debts} />
+            {debts.length === 0 && <T variant="muted">No debts found. Nice. 🎉</T>}
+            {DEBT_GROUPS.map((g) => (
+              <Group
+                key={g.kind}
+                label={g.label}
+                items={debts.filter((d) => d.kind === g.kind)}
+                manualById={manualById}
+              />
+            ))}
+            <Button
+              title="Add a loan or debt"
+              kind="secondary"
+              onPress={() => router.push({ pathname: '/bill/[id]', params: { id: 'new', debt: '1' } })}
+            />
+            <T variant="small">
+              Connected cards and loans update with each bank sync. Debts you add pay down every month from their
+              payment and interest rate. Tap any item to edit or remove it.
+            </T>
+          </Card>
+
+          {excluded.length > 0 && (
+            <>
+              <SectionHeader title="Not counted" />
+              <Card>
+                <T variant="small">Left out of net worth. Their transactions still count in your budgets.</T>
+                {excluded.map((a) => (
+                  <Row key={a.id} style={{ justifyContent: 'space-between', gap: Spacing.sm }}>
+                    <T variant="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                      {a.nickname || `${a.name}${a.last_four ? ` ••${a.last_four}` : ''}`}
+                    </T>
+                    <Button
+                      title="Add back"
+                      kind="secondary"
+                      onPress={() => updateAccountNetWorth(a.id, { net_worth_excluded: false }).then(reload)}
+                    />
+                  </Row>
+                ))}
+              </Card>
+            </>
+          )}
+
+          <SectionHeader title="How it's calculated" />
+          <Card>
+            <T>
+              <T style={{ fontWeight: '700' }}>Net worth = everything you own − everything you owe.</T>
+            </T>
+            <T variant="small">
+              • Checking, savings, brokerage and retirement accounts use their current balance from your bank.
+              Retirement accounts are shown before taxes.
+            </T>
+            <T variant="small">
+              • Retirement accounts that can&apos;t connect can follow the S&amp;P 500 from the day you enter the
+              balance (plus what you add each month). They show UPDATE after 90 days: enter the balance from your
+              statement to stay accurate.
+            </T>
+            <T variant="small">
+              • Homes can update automatically: turn it on and add the address, and a market estimate (similar to a
+              Zestimate, from RentCast) is fetched on the 1st of each month. Otherwise homes and vehicles use your
+              estimate, adjusted each year by the rate you choose (homes +3%, vehicles −15% by default).
+            </T>
+            <T variant="small">
+              • Debts come from connected cards and loans, plus debts you entered in Bills. Each is counted once, even
+              when it&apos;s linked to a home or vehicle to show equity.
+            </T>
+            <T variant="small">
+              • Hidden accounts are left out. A snapshot is saved every day, so the chart fills in month by month.
+            </T>
           </Card>
         </>
-      )}
-
-      {debtRatio != null && (
-        <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
-          <Stat label="Debt-to-assets" value={`${Math.round(debtRatio * 100)}%`} sub="lower is better" />
-          <Stat
-            label="Liquid (cash + investments)"
-            value={moneyWhole(
-              assets.filter((a) => a.kind === 'cash' || a.kind === 'investment').reduce((s, a) => s + a.amount, 0),
-            )}
-          />
-        </Row>
-      )}
-
-      <SectionHeader title="How it's calculated" />
-      <Card>
-        <T>
-          <T style={{ fontWeight: '700' }}>Net worth = everything you own − everything you owe.</T>
-        </T>
-        <T variant="small">
-          • Checking, savings, brokerage and retirement accounts use their current balance from your
-          bank. Retirement accounts are shown before taxes.
-        </T>
-        <T variant="small">
-          • Retirement accounts that can&apos;t connect can follow the S&amp;P 500 from the day you enter the
-          balance (plus what you add each month). They show UPDATE after 90 days: enter the balance from your
-          statement to stay accurate.
-        </T>
-        <T variant="small">
-          • Homes can update automatically: turn it on and add the address, and a market estimate
-          (similar to a Zestimate, from RentCast) is fetched on the 1st of each month. Otherwise
-          homes and vehicles use your estimate, adjusted each year by the rate you choose (homes
-          +3%, vehicles −15% by default).
-        </T>
-        <T variant="small">
-          • Debts come from connected cards and loans, plus debts you entered in Bills. Each is
-          counted once, even when it&apos;s linked to a home or vehicle to show equity.
-        </T>
-        <T variant="small">
-          • Hidden accounts are left out. A snapshot is saved every day, so the chart fills in month
-          by month.
-        </T>
-      </Card>
+      </Split>
     </Screen>
   );
 }
@@ -310,8 +336,16 @@ const sumKind = (items: NetWorthItem[], kinds: string[]) =>
   items.filter((i) => kinds.includes(i.kind)).reduce((s, i) => s + i.amount, 0);
 
 const TYPE_GROUPS: { key: string; label: string; match: (a: Account) => boolean }[] = [
-  { key: 'checking', label: '🏦 Checking', match: (a) => a.type === 'depository' && !['savings', 'money market', 'cd'].includes(a.subtype ?? '') },
-  { key: 'savings', label: '🐷 Savings', match: (a) => a.type === 'depository' && ['savings', 'money market', 'cd'].includes(a.subtype ?? '') },
+  {
+    key: 'checking',
+    label: '🏦 Checking',
+    match: (a) => a.type === 'depository' && !['savings', 'money market', 'cd'].includes(a.subtype ?? ''),
+  },
+  {
+    key: 'savings',
+    label: '🐷 Savings',
+    match: (a) => a.type === 'depository' && ['savings', 'money market', 'cd'].includes(a.subtype ?? ''),
+  },
   { key: 'investment', label: '📈 Investments', match: (a) => a.type === 'investment' },
   { key: 'credit', label: '💳 Credit cards', match: (a) => a.type === 'credit' },
   { key: 'loan', label: '🏠 Loans', match: (a) => a.type === 'loan' },
@@ -325,7 +359,9 @@ function ConnectedAccounts({ accounts, onChange }: { accounts: Account[]; onChan
       {TYPE_GROUPS.map((g) => {
         const list = accounts.filter(g.match);
         if (!list.length) return null;
-        const total = list.filter((a) => !a.hidden).reduce((s, a) => s + Math.abs(a.balance_ledger ?? a.balance_available ?? 0), 0);
+        const total = list
+          .filter((a) => !a.hidden)
+          .reduce((s, a) => s + Math.abs(a.balance_ledger ?? a.balance_available ?? 0), 0);
         return (
           <View key={g.key} style={{ gap: Spacing.sm }}>
             <Row style={{ justifyContent: 'space-between' }}>
@@ -359,8 +395,8 @@ function ConnectedAccounts({ accounts, onChange }: { accounts: Account[]; onChan
         );
       })}
       <T variant="small">
-        Switch an account off to hide it everywhere: balances, net worth, transactions, budgets and reports. Its data stays,
-        so you can switch it back on.
+        Switch an account off to hide it everywhere: balances, net worth, transactions, budgets and reports. Its data
+        stays, so you can switch it back on.
       </T>
     </Card>
   );
@@ -491,8 +527,8 @@ function HistoryChart({ history }: { history: NetWorthPoint[] }) {
   if (points.length < 2) {
     return (
       <T variant="small">
-        Your net worth history starts this month. A snapshot is saved every day, and the trend chart
-        appears once there are two months.
+        Your net worth history starts this month. A snapshot is saved every day, and the trend chart appears once there
+        are two months.
       </T>
     );
   }
