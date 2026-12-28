@@ -1,6 +1,7 @@
 import { SymbolView } from 'expo-symbols';
 import { Tabs } from 'expo-router/js-tabs';
 import type { ColorValue } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useLayout } from '@/hooks/use-layout';
 import { useTheme } from '@/hooks/use-theme';
@@ -18,6 +19,7 @@ export default function TabsLayout() {
   const layout = useLayout();
   // On a computer the tabs become a sidebar, leaving the full height for content.
   const side = layout.size === 'desktop';
+  const insets = useSafeAreaInsets();
   return (
     <Tabs
       screenOptions={{
@@ -27,8 +29,20 @@ export default function TabsLayout() {
         tabBarLabelPosition: layout.wide ? 'beside-icon' : 'below-icon',
         tabBarActiveTintColor: c.primary,
         tabBarInactiveTintColor: c.textSecondary,
-        tabBarStyle: { backgroundColor: c.card, borderTopColor: c.border },
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
+        // Tall enough for icon + label, plus the iPhone home-indicator area.
+        tabBarStyle: side
+          ? { backgroundColor: c.card, borderRightColor: c.border }
+          : {
+              backgroundColor: c.card,
+              borderTopColor: c.border,
+              height: 64 + insets.bottom,
+              paddingTop: 4,
+              paddingBottom: Math.max(insets.bottom, 4),
+            },
+        tabBarLabelStyle: layout.wide
+          ? { fontSize: 13, fontWeight: '600', lineHeight: 16 }
+          : { fontSize: 10, fontWeight: '600', lineHeight: 13, letterSpacing: -0.3 },
+        tabBarItemStyle: { paddingLeft: 1, paddingRight: 1 },
       }}>
       <Tabs.Screen
         name="index"
