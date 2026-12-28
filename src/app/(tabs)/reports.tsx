@@ -21,9 +21,9 @@ import {
 } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { fetchAccounts, fetchCategories, fetchFlowTxns, FlowTxn, useQuery } from '@/lib/data';
+import { fetchAccounts, fetchCategories, fetchFlowTxns, fetchIncomeSources, FlowTxn, useQuery } from '@/lib/data';
 import { money, moneyWhole, monthShort, shortDate } from '@/lib/format';
-import { monthInReview, monthStart } from '@/lib/insights';
+import { monthInReview, monthStart, payeeKey } from '@/lib/insights';
 import { MonthReviewCard } from '@/components/month-review';
 import { SankeyChart } from '@/components/sankey-chart';
 import type { SankeyLink, SankeyNode } from '@/lib/sankey';
@@ -53,11 +53,17 @@ export default function Reports() {
   const from = monthStart(new Date(), -11);
   const { data, loading, error, reload } = useQuery(
     async () => {
-      const [txns, accounts, categories] = await Promise.all([fetchFlowTxns(from), fetchAccounts(), fetchCategories()]);
-      return { txns, accounts, categories };
+      const [txns, accounts, categories, incomes] = await Promise.all([
+        fetchFlowTxns(from),
+        fetchAccounts(),
+        fetchCategories(),
+        fetchIncomeSources().catch(() => []),
+      ]);
+      return { txns, accounts, categories, incomes };
     },
     {
       txns: [] as FlowTxn[],
+      incomes: [] as Awaited<ReturnType<typeof fetchIncomeSources>>,
       accounts: [] as Awaited<ReturnType<typeof fetchAccounts>>,
       categories: [] as Awaited<ReturnType<typeof fetchCategories>>,
     },
@@ -146,19 +152,30 @@ export default function Reports() {
   const flow = useMemo(() => {
     const nodes: SankeyNode[] = [];
     const links: SankeyLink[] = [];
-    const inBy = groupBy(income, place)
+    // Paychecks (one per employer) and everything else as "Other income".
+    const payers = new Map<string, string>();
+    // Real paychecks only: a small side deposit (e.g. Square) is "Other income".
+    const biggest = Math.max(0, ...data.incomes.map((x) => x.amount));
+    for (const src of data.incomes.filter((x) => x.amount >= 0.2 * biggest)) {
+      const key = (src.detection_key ?? '').replace(/#\d+$/, '');
+      if (key && !payers.has(key)) payers.set(key, src.name.replace(/\s*\(~\$[^)]*\)/, '').trim());
+    }
+    const paycheckOf = (t: FlowTxn) => payers.get(payeeKey(t.merchant, t.description)) ?? null;
+    const inBy = groupBy(
+      income.filter((t) => paycheckOf(t)),
+      (t) => paycheckOf(t)!,
+    )
       .map(([k, xs]) => ({ k, v: sum(xs) }))
       .filter((x) => x.v > 0)
       .sort((a, b) => b.v - a.v);
-    const topIn = inBy.slice(0, 4);
-    const otherIn = inBy.slice(4).reduce((s2, x) => s2 + x.v, 0);
-    const srcColors = ['#0EA5E9', '#06B6D4', '#3B82F6', '#14B8A6', '#64748B'];
-    topIn.forEach((x, i) => {
-      nodes.push({ id: `in:${x.k}`, label: x.k, column: 0, color: srcColors[i % srcColors.length] });
+    const otherIn = sum(income.filter((t) => !paycheckOf(t)));
+    const srcColors = ['#0EA5E9', '#06B6D4', '#3B82F6', '#14B8A6'];
+    inBy.forEach((x, i) => {
+      nodes.push({ id: `in:${x.k}`, label: `💼 ${x.k}`, column: 0, color: srcColors[i % srcColors.length] });
       links.push({ source: `in:${x.k}`, target: 'income', value: x.v });
     });
     if (otherIn > 0) {
-      nodes.push({ id: 'in:other', label: 'Other income', column: 0, color: '#94A3B8' });
+      nodes.push({ id: 'in:other', label: '💵 Other income', column: 0, color: '#94A3B8' });
       links.push({ source: 'in:other', target: 'income', value: otherIn });
     }
     // Spent more than came in: the rest came from what you had.
@@ -198,7 +215,7 @@ export default function Reports() {
     }
     return { nodes, links, total: Math.max(totalIn, totalOut) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows.length, totalIn, totalOut, account, category, range, c]);
+  }, [rows.length, totalIn, totalOut, account, category, range, c, data.incomes]);
 
   const byPlace = (xs: FlowTxn[], sign: 1 | -1) =>
     groupBy(xs, place)
