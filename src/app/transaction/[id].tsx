@@ -1,8 +1,8 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Switch, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
-import { Button, Card, ErrorText, Input, Row, Screen, T } from '@/components/ui';
+import { Button, Card, Chip, ErrorText, Input, Row, Screen, Segmented, T } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/lib/auth';
@@ -12,6 +12,8 @@ import {
   excludePayee,
   fetchCategories,
   fetchExcludedPayees,
+  fetchGoals,
+  Goal,
   includePayee,
   Transaction,
   updateTransaction,
@@ -32,6 +34,8 @@ export default function TransactionDetail() {
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [excluded, setExcluded] = useState(false);
+  const [goalId, setGoalId] = useState<string | null>(null);
+  const [goals, setGoals] = useState<Goal[]>([]);
   const [saving, setSaving] = useState(false);
   // Is every transaction from this place left out of the budget?
   const { household } = useAuth();
@@ -42,10 +46,11 @@ export default function TransactionDetail() {
 
   useEffect(() => {
     (async () => {
-      const [{ data, error }, cats, places] = await Promise.all([
+      const [{ data, error }, cats, places, gs] = await Promise.all([
         supabase.from('transactions').select('*').eq('id', id).single(),
         fetchCategories(),
         fetchExcludedPayees().catch(() => []),
+        fetchGoals().catch(() => []),
       ]);
       if (error) return setError(error.message);
       const t = data as Transaction;
@@ -54,6 +59,8 @@ export default function TransactionDetail() {
       setCategoryId(t.category_id);
       setNotes(t.notes ?? '');
       setExcluded(t.excluded);
+      setGoalId(t.goal_id ?? null);
+      setGoals(gs);
       const key = payeeKey(t.merchant, t.description);
       setPlaceExcluded(!!key && places.some((p) => p.payee_key === key));
     })().catch((e) => setError(String(e)));
@@ -83,6 +90,16 @@ export default function TransactionDetail() {
   );
 
   const place = txn ? txn.merchant?.trim() || txn.description : '';
+  // How it counts: as income/spending, as a transfer between your own
+  // accounts (never income or spending), or not at all.
+  const transferCat = categories.find((k) => k.kind === 'transfer');
+  const isTransfer = !!categoryId && categories.find((k) => k.id === categoryId)?.kind === 'transfer';
+  const counts: 'normal' | 'transfer' | 'skip' = excluded ? 'skip' : isTransfer ? 'transfer' : 'normal';
+  function setCounts(v: 'normal' | 'transfer' | 'skip') {
+    setExcluded(v === 'skip');
+    if (v === 'transfer' && transferCat) setCategoryId(transferCat.id);
+    if (v !== 'transfer' && isTransfer) setCategoryId(null);
+  }
 
   function excludePlace() {
     if (!txn) return;
@@ -124,7 +141,7 @@ export default function TransactionDetail() {
   async function save() {
     setSaving(true);
     try {
-      await updateTransaction(id, { category_id: categoryId, notes: notes || null, excluded });
+      await updateTransaction(id, { category_id: categoryId, notes: notes || null, excluded, goal_id: goalId });
       router.back();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -154,21 +171,6 @@ export default function TransactionDetail() {
         </T>
       </Card>
 
-      <Card>
-        <T style={{ fontWeight: '600' }}>All {place} transactions</T>
-        {placeExcluded ? (
-          <>
-            <T variant="small">🚫 Every {place} transaction is left out of your budget, including new ones.</T>
-            <Button title={`Count ${place} in the budget again`} kind="secondary" onPress={includePlace} loading={placeBusy} />
-          </>
-        ) : (
-          <>
-            <T variant="small">Never want {place} in your budget? Leave out every one of them, now and in the future.</T>
-            <Button title={`🚫 Leave out all ${place}`} kind="secondary" onPress={excludePlace} loading={placeBusy} />
-          </>
-        )}
-        {placeNote && <T variant="small" color={c.positive}>{placeNote}</T>}
-      </Card>
 
       <Card>
         <Row style={{ justifyContent: 'space-between' }}>
@@ -220,19 +222,77 @@ export default function TransactionDetail() {
       </Card>
 
       <Card>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <View style={{ flex: 1 }}>
-            <T>Exclude from budget</T>
-            <T variant="small">For transfers between your accounts and credit card payments.</T>
+        <T variant="heading">How it counts</T>
+        <Segmented
+          options={[
+            { value: 'normal', label: txn.amount > 0 ? 'Income' : 'Spending' },
+            { value: 'transfer', label: '⇄ My transfer' },
+            { value: 'skip', label: "Don't count" },
+          ]}
+          value={counts}
+          onChange={setCounts}
+        />
+        <T variant="small">
+          {counts === 'transfer'
+            ? 'Money moving between your own accounts (or paying your card): never counted as income or spending.'
+            : counts === 'skip'
+              ? txn.amount > 0
+                ? "Left out of income (e.g. a refund, money from family, a loan)."
+                : 'Left out of spending and budgets.'
+              : txn.amount > 0
+                ? 'Counts as income.'
+                : 'Counts as spending in its category.'}
+        </T>
+      </Card>
+
+      {goals.length > 0 ? (
+        <Card>
+          <T variant="heading">🎯 Toward a goal</T>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm }}>
+            <Chip label="None" selected={!goalId} onPress={() => setGoalId(null)} />
+            {goals.map((g) => (
+              <Chip
+                key={g.id}
+                label={`${g.emoji ?? '🎯'} ${g.name}`}
+                selected={goalId === g.id}
+                onPress={() => setGoalId(goalId === g.id ? null : g.id)}
+              />
+            ))}
           </View>
-          <Switch value={excluded} onValueChange={setExcluded} />
-        </Row>
+          <T variant="small">
+            {goalId ? `${money(Math.abs(txn.amount))} counts toward this goal.` : 'E.g. a transfer to savings for a trip.'}
+          </T>
+        </Card>
+      ) : (
+        <Pressable onPress={() => router.push({ pathname: '/goal/[id]', params: { id: 'new' } })} accessibilityRole="button">
+          <T variant="small" color={c.primary} style={{ fontWeight: '600' }}>
+            🎯 Saving for something? Make a goal and mark this toward it ›
+          </T>
+        </Pressable>
+      )}
+
+      <Card>
         <Input placeholder="Notes" value={notes} onChangeText={setNotes} multiline />
       </Card>
 
-
       <ErrorText message={error} />
       <Button title="Save" onPress={save} loading={saving} />
+
+      <Card>
+        <T style={{ fontWeight: '600' }}>All {place} transactions</T>
+        {placeExcluded ? (
+          <>
+            <T variant="small">🚫 Every {place} transaction is left out of your budget, including new ones.</T>
+            <Button title={`Count ${place} in the budget again`} kind="secondary" onPress={includePlace} loading={placeBusy} />
+          </>
+        ) : (
+          <>
+            <T variant="small">Never want {place} in your budget? Leave out every one of them, now and in the future.</T>
+            <Button title={`🚫 Leave out all ${place}`} kind="secondary" onPress={excludePlace} loading={placeBusy} />
+          </>
+        )}
+        {placeNote && <T variant="small" color={c.positive}>{placeNote}</T>}
+      </Card>
     </Screen>
   );
 }

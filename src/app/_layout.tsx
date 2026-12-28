@@ -67,6 +67,9 @@ function RootNavigator() {
           />
           <Stack.Screen name="payday" options={{ presentation: 'modal', headerShown: true, title: 'Incoming' }} />
           <Stack.Screen name="accounts" options={{ headerShown: true, title: 'Banks & accounts', headerBackTitle: 'Back' }} />
+          <Stack.Screen name="bills" options={{ headerShown: true, title: 'Bills & debt', headerBackTitle: 'Back' }} />
+          <Stack.Screen name="income/index" options={{ headerShown: true, title: 'Paychecks', headerBackTitle: 'Back' }} />
+          <Stack.Screen name="goal/[id]" options={{ presentation: 'modal', headerShown: true, title: 'Goal' }} />
           <Stack.Screen
             name="categories/index"
             options={{ presentation: 'modal', headerShown: true, title: 'Categories' }}

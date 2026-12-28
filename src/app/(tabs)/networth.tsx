@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { StyleSheet, View, Pressable } from 'react-native';
+import { StyleSheet, Switch, View, Pressable } from 'react-native';
 
 import {
   Badge,
@@ -31,6 +31,7 @@ import {
   ManualAsset,
   NetWorthItem,
   NetWorthPoint,
+  setAccountHidden,
   updateAccountNetWorth,
   useQuery,
 } from '@/lib/data';
@@ -113,7 +114,7 @@ export default function NetWorth() {
   return (
     <Screen refreshing={loading} onRefresh={reload}>
       <T variant="title" style={{ marginTop: Spacing.sm }}>
-        Net worth
+        Accounts
       </T>
       <ErrorText message={error} />
 
@@ -151,7 +152,26 @@ export default function NetWorth() {
         </Row>
       </GradientCard>
 
+      <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
+        <Stat label="Cash" icon="💵" accent={c.saveColor} value={moneyWhole(sumKind(assets, ['cash']))} />
+        <Stat label="Investments" icon="📈" accent={c.accent} value={moneyWhole(sumKind(assets, ['investment']))} />
+      </Row>
+      <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
+        <Stat label="Credit cards" icon="💳" accent={c.spend} value={moneyWhole(sumKind(debts, ['credit_card']))} color={c.negative} />
+        <Stat
+          label="Loans"
+          icon="🏦"
+          accent={c.billColor}
+          value={moneyWhole(sumKind(debts, ['mortgage', 'auto_loan', 'student_loan', 'loan', 'debt']))}
+          color={c.negative}
+          onPress={() => router.push('/bills')}
+        />
+      </Row>
+
       <HistoryChart history={data.history} />
+
+      <SectionHeader title="Connected accounts" action="Banks" onAction={() => router.push('/accounts')} />
+      <ConnectedAccounts accounts={data.accounts} onChange={reload} />
 
       {equity.length > 0 && (
         <>
@@ -283,6 +303,66 @@ export default function NetWorth() {
         </T>
       </Card>
     </Screen>
+  );
+}
+
+const sumKind = (items: NetWorthItem[], kinds: string[]) =>
+  items.filter((i) => kinds.includes(i.kind)).reduce((s, i) => s + i.amount, 0);
+
+const TYPE_GROUPS: { key: string; label: string; match: (a: Account) => boolean }[] = [
+  { key: 'checking', label: '🏦 Checking', match: (a) => a.type === 'depository' && !['savings', 'money market', 'cd'].includes(a.subtype ?? '') },
+  { key: 'savings', label: '🐷 Savings', match: (a) => a.type === 'depository' && ['savings', 'money market', 'cd'].includes(a.subtype ?? '') },
+  { key: 'investment', label: '📈 Investments', match: (a) => a.type === 'investment' },
+  { key: 'credit', label: '💳 Credit cards', match: (a) => a.type === 'credit' },
+  { key: 'loan', label: '🏠 Loans', match: (a) => a.type === 'loan' },
+];
+
+/** Every connected account by type, with a switch to hide it from everything. */
+function ConnectedAccounts({ accounts, onChange }: { accounts: Account[]; onChange: () => void }) {
+  if (!accounts.length) return null;
+  return (
+    <Card>
+      {TYPE_GROUPS.map((g) => {
+        const list = accounts.filter(g.match);
+        if (!list.length) return null;
+        const total = list.filter((a) => !a.hidden).reduce((s, a) => s + Math.abs(a.balance_ledger ?? a.balance_available ?? 0), 0);
+        return (
+          <View key={g.key} style={{ gap: Spacing.sm }}>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <T style={{ fontWeight: '700' }}>{g.label}</T>
+              <T variant="money">{money(total)}</T>
+            </Row>
+            {list.map((a) => (
+              <Row key={a.id} style={{ justifyContent: 'space-between', gap: Spacing.sm }}>
+                <View style={{ flexShrink: 1, opacity: a.hidden ? 0.5 : 1 }}>
+                  <T numberOfLines={1}>{a.nickname || `${a.name}${a.last_four ? ` ••${a.last_four}` : ''}`}</T>
+                  <T variant="small">
+                    {a.institution_name ?? ''}
+                    {a.role ? ` · for ${a.role}` : ''}
+                    {a.hidden ? ' · hidden' : ''}
+                  </T>
+                </View>
+                <Row style={{ gap: Spacing.sm }}>
+                  <T variant="money" style={{ opacity: a.hidden ? 0.5 : 1 }}>
+                    {money(Math.abs(a.balance_ledger ?? a.balance_available ?? 0))}
+                  </T>
+                  <Switch
+                    value={!a.hidden}
+                    onValueChange={(show) => setAccountHidden(a.id, !show).then(onChange)}
+                    accessibilityLabel={`Show ${a.name}`}
+                  />
+                </Row>
+              </Row>
+            ))}
+            <Divider />
+          </View>
+        );
+      })}
+      <T variant="small">
+        Switch an account off to hide it everywhere: balances, net worth, transactions, budgets and reports. Its data stays,
+        so you can switch it back on.
+      </T>
+    </Card>
   );
 }
 

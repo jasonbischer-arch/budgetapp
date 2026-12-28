@@ -75,3 +75,89 @@ export function currentBalance(opts: {
   const n = paymentsSince(opts.balanceDate ?? opts.today, opts.dueDay, opts.today);
   return amortizedBalance(opts.balance, opts.apr ?? 0, opts.payment ?? 0, n);
 }
+
+export interface PlanDebt {
+  id: string;
+  name: string;
+  balance: number;
+  apr: number;
+  /** The usual (minimum) monthly payment. */
+  payment: number;
+}
+
+export interface DebtPlanResult {
+  /** Per debt: months until paid off (null = never at these payments) and payoff month. */
+  debts: { id: string; months: number | null; payoffDate: string | null; interest: number }[];
+  /** Months until every debt is paid off (null if one never is). */
+  months: number | null;
+  interest: number;
+  /** Total owed at the end of each month (for a chart), starting with today. */
+  timeline: number[];
+}
+
+/**
+ * Pays every debt its usual payment each month, plus `extra` toward one
+ * debt: the highest rate first ("avalanche", least interest) or the smallest
+ * balance first ("snowball", quickest wins). A paid-off debt's payment rolls
+ * into the next one. Runs up to 50 years.
+ */
+export function debtPlan(
+  input: PlanDebt[],
+  extra: number,
+  order: 'avalanche' | 'snowball',
+  today: string,
+): DebtPlanResult {
+  const debts = input
+    .filter((d) => d.balance > 0)
+    .map((d) => ({ ...d, left: d.balance, interest: 0, months: null as number | null }));
+  const timeline = [Math.round(debts.reduce((s, d) => s + d.left, 0))];
+  const budget = debts.reduce((s, d) => s + d.payment, 0) + Math.max(0, extra);
+  let month = 0;
+  while (debts.some((d) => d.left > 0.005) && month < 600) {
+    month++;
+    // Interest first.
+    for (const d of debts) {
+      if (d.left <= 0.005) continue;
+      const int = d.left * (d.apr / 1200);
+      d.interest += int;
+      d.left += int;
+    }
+    // Usual payments, then everything left over to the focus debt.
+    let money = budget;
+    for (const d of debts) {
+      if (d.left <= 0.005) continue;
+      const pay = Math.min(d.payment, d.left);
+      d.left -= pay;
+      money -= pay;
+    }
+    const open = debts.filter((d) => d.left > 0.005);
+    open.sort((a, b) => (order === 'avalanche' ? b.apr - a.apr || a.left - b.left : a.left - b.left || b.apr - a.apr));
+    for (const d of open) {
+      if (money <= 0.005) break;
+      const pay = Math.min(money, d.left);
+      d.left -= pay;
+      money -= pay;
+    }
+    for (const d of debts) if (d.months == null && d.left <= 0.005) d.months = month;
+    timeline.push(Math.round(debts.reduce((s, d) => s + Math.max(0, d.left), 0)));
+    // Payments that don't cover the interest: stop, it never ends.
+    if (month > 1 && timeline[month] >= timeline[month - 1] && timeline[month] > 0) break;
+  }
+  const [y, m] = today.split('-').map(Number);
+  const ym = (n: number) => {
+    const d = new Date(y, m - 1 + n, 1);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  };
+  const all = debts.every((d) => d.months != null);
+  return {
+    debts: debts.map((d) => ({
+      id: d.id,
+      months: d.months,
+      payoffDate: d.months != null ? ym(d.months) : null,
+      interest: Math.round(d.interest * 100) / 100,
+    })),
+    months: all ? Math.max(0, ...debts.map((d) => d.months ?? 0)) : null,
+    interest: Math.round(debts.reduce((s, d) => s + d.interest, 0) * 100) / 100,
+    timeline,
+  };
+}

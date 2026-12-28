@@ -1,20 +1,34 @@
-// Today: what's safe to spend right now, where this paycheck is going, and
-// what's coming up. Everything is worked out per pay period (see
-// lib/periods.ts): bills by due date, savings, and spending money per day.
+// Home: balances, what you can spend per day until payday, recent
+// transactions, this month's spending vs budget, upcoming bills and goals.
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Columns, Legend, MoneyBar, StackedColumns } from '@/components/charts';
-import { Badge, Button, Card, ErrorText, GradientCard, IconBubble, Row, Screen, SectionHeader, T } from '@/components/ui';
+import { MoneyBar } from '@/components/charts';
+import {
+  Badge,
+  Button,
+  Card,
+  Divider,
+  ErrorText,
+  GradientCard,
+  IconBubble,
+  MeterRow,
+  ProgressBar,
+  Row,
+  Screen,
+  SectionHeader,
+  T,
+} from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/lib/auth';
+import { Account, fetchGoals, fetchTransactions, Goal, setAccountRole, useQuery } from '@/lib/data';
 import { money, moneyWhole, shortDate, weekday } from '@/lib/format';
-import { balances, payPeriods, useHouseholdData } from '@/lib/household-data';
-import { budgetHelpDue, cutSuggestions } from '@/lib/insights';
-import type { PayPeriod, PeriodBill } from '@/lib/periods';
-import { addDays, daysBetween, today } from '@/lib/schedule';
+import { spendingPower } from '@/lib/home';
+import { expenseBills, HouseholdData, toBillSchedule, useHouseholdData } from '@/lib/household-data';
+import { monthStart, spendingByCategory, totalsFor } from '@/lib/insights';
+import { addDays, daysBetween, dueDates, today } from '@/lib/schedule';
 import { billEmoji, categoryEmoji } from '@/lib/visuals';
 
 function greeting() {
@@ -22,29 +36,116 @@ function greeting() {
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
-const dayLetter = (iso: string) => weekday(iso).slice(0, 1);
+const isSavings = (a: Account) => ['savings', 'money market', 'cd'].includes(a.subtype ?? '');
+/** What you can use now: available balance (pending charges taken out) when the bank gives it. */
+const usable = (a: Account) => a.balance_available ?? a.balance_ledger ?? 0;
+const label = (a: Account) => a.nickname || `${a.name}${a.last_four ? ` ••${a.last_four}` : ''}`;
 
-export default function Today() {
-  const c = useTheme();
+export default function Home() {
   const { household } = useAuth();
   const { data, loading, error, reload } = useHouseholdData();
-  const periods = useMemo(() => payPeriods(data, household, 6), [data, household]);
-  const cur = periods.find((p) => p.current) ?? null;
-  const [day, setDay] = useState<string | null>(null);
-  const { cash, cards } = balances(data.accounts);
+  const extra = useQuery(
+    async () => {
+      const [goals, recent] = await Promise.all([fetchGoals(), fetchTransactions({ limit: 8 })]);
+      return { goals, recent };
+    },
+    { goals: [] as Goal[], recent: [] as Awaited<ReturnType<typeof fetchTransactions>> },
+    '',
+    'home',
+  );
+  return (
+    <HomeView
+      data={data}
+      goals={extra.data.goals}
+      recent={extra.data.recent}
+      householdName={household?.name ?? null}
+      loading={loading || extra.loading}
+      error={error ?? extra.error}
+      reload={() => {
+        reload();
+        extra.reload();
+      }}
+    />
+  );
+}
 
-  const cuts = cutSuggestions(data.flows, data.categories, new Date(), data.firstDate);
-  const showCheckIn =
-    new Date().getDate() <= 7 &&
-    budgetHelpDue(
-      cuts,
-      new Map(data.categories.map((k) => [k.id, k.monthly_budget])),
-      household?.budget_help_month ?? null,
-      new Date(),
+export function HomeView({
+  data,
+  goals,
+  recent,
+  householdName,
+  loading,
+  error,
+  reload,
+}: {
+  data: HouseholdData;
+  goals: Goal[];
+  recent: Awaited<ReturnType<typeof fetchTransactions>>;
+  householdName: string | null;
+  loading: boolean;
+  error: string | null;
+  reload: () => void;
+}) {
+  const c = useTheme();
+  const t = today();
+
+  const visible = data.accounts.filter((a) => !a.hidden);
+  const checking = visible.filter((a) => a.type === 'depository' && !isSavings(a));
+  const savings = visible.filter((a) => a.type === 'depository' && isSavings(a));
+  const cards = visible.filter((a) => a.type === 'credit');
+  const checkingTotal = checking.reduce((s, a) => s + usable(a), 0);
+  const savingsTotal = savings.reduce((s, a) => s + (a.balance_ledger ?? a.balance_available ?? 0), 0);
+  const cardsOwed = cards.reduce((s, a) => s + Math.max(0, a.balance_ledger ?? 0), 0);
+  const leftOver = checkingTotal + savingsTotal - cardsOwed;
+
+  // Bills (not card payments: card purchases already count as spending).
+  const billSchedules = useMemo(() => {
+    const ids = new Set(expenseBills(data.bills, data.accounts, data.liabilities).map((b) => b.id));
+    return data.bills.filter((b) => ids.has(b.id)).map((b) => toBillSchedule(b, data.liabilities));
+  }, [data.bills, data.accounts, data.liabilities]);
+  // A bill is paid for this cycle if a payment for it came in the 10 days before it's due.
+  const paidFor = (billId: string, due: string) =>
+    data.recent.some((r) => r.bill_id === billId && r.amount < 0 && r.date >= addDays(due, -10) && r.date <= t);
+
+  const power = useMemo(() => {
+    const until = addDays(t, 70);
+    const paid = new Set(
+      billSchedules
+        .filter((b) => {
+          const due = dueDates(b, t, until)[0]?.date;
+          return due && paidFor(b.id, due);
+        })
+        .map((b) => b.id),
     );
+    return spendingPower({
+      checking: checking.map((a) => ({ id: a.id, name: label(a), balance: usable(a), role: a.role })),
+      incomes: data.incomes,
+      bills: billSchedules,
+      paidBillIds: paid,
+      today: t,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, billSchedules]);
+
+  // This month: spent vs budget.
+  const month = new Set([monthStart(new Date())]);
+  const totals = totalsFor(data.flows, month);
+  const byCat = spendingByCategory(data.flows, month);
+  const catById = new Map(data.categories.map((x) => [x.id, x]));
+  const fixedMonthly = billSchedules.reduce((s, b) => s + (b.amount ?? 0), 0);
+  const budgets = data.categories
+    .filter((k) => k.kind === 'expense' && k.monthly_budget != null)
+    .reduce((s, k) => s + (k.monthly_budget ?? 0), 0);
+  const plannedMonth = fixedMonthly + budgets;
+
+  // Upcoming bills (next 30 days).
+  const upcoming = billSchedules
+    .flatMap((b) => dueDates(b, t, addDays(t, 30)))
+    .filter((b) => b.amount > 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 6);
 
   const noAccounts = !loading && data.accounts.length === 0;
-  const noPaychecks = !loading && data.incomes.length === 0;
 
   return (
     <Screen refreshing={loading} onRefresh={reload}>
@@ -52,13 +153,13 @@ export default function Today() {
         <View style={{ gap: 2, flexShrink: 1 }}>
           <T variant="muted">{greeting()}</T>
           <T variant="title" numberOfLines={1}>
-            {household?.name ?? 'Today'}
+            {householdName ?? 'Home'}
           </T>
         </View>
         <Pressable
           onPress={() => router.push('/accounts')}
           accessibilityRole="button"
-          accessibilityLabel="Banks and accounts"
+          accessibilityLabel="Banks and connections"
           hitSlop={8}
           style={({ pressed }) => [styles.pill, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
           <T style={{ fontWeight: '600' }}>🏦 Banks</T>
@@ -66,314 +167,325 @@ export default function Today() {
       </Row>
       <ErrorText message={error} />
 
-      {noAccounts && (
+      {noAccounts ? (
         <Card>
           <T variant="heading">Connect your first bank</T>
           <T variant="muted">Link checking, savings and credit cards to start tracking.</T>
           <Button title="Connect a bank" onPress={() => router.push('/accounts')} />
         </Card>
-      )}
-      {!noAccounts && noPaychecks && (
-        <Card>
-          <T variant="heading">Add your paychecks</T>
-          <T variant="muted">
-            Paychecks are found from your deposits after your bank syncs, or you can add them yourself. Then you&apos;ll
-            see what&apos;s safe to spend each day.
-          </T>
-          <Button title="Add paychecks" onPress={() => router.push({ pathname: '/plan', params: { section: 'income' } })} />
-        </Card>
-      )}
-
-      {cur && <SafeToSpend period={cur} />}
-
-      {showCheckIn && (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push({ pathname: '/plan', params: { section: 'budget' } })}
-          style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
-          <Card style={{ backgroundColor: c.primarySoft, borderColor: c.primary }}>
-            <T style={{ fontWeight: '700' }} color={c.primary}>
-              🗓️ Your monthly budget check-in is ready ›
+      ) : (
+        <>
+          {/* Balances */}
+          <GradientCard colors={c.gradMoney}>
+            <T color={c.heroMuted} style={styles.heroLabel}>
+              LEFT OVER AFTER CARDS
             </T>
-          </Card>
-        </Pressable>
-      )}
+            <T color={c.heroText} style={styles.heroValue} numberOfLines={1} adjustsFontSizeToFit>
+              {moneyWhole(leftOver)}
+            </T>
+            <View style={[styles.heroDivider, { backgroundColor: c.heroMuted }]} />
+            <Row style={{ justifyContent: 'space-between' }}>
+              {[
+                { k: 'Checking', v: checkingTotal },
+                { k: 'Savings', v: savingsTotal },
+                { k: 'Cards owed', v: -cardsOwed },
+              ].map((x) => (
+                <View key={x.k}>
+                  <T color={c.heroMuted} style={{ fontSize: 12 }}>
+                    {x.k}
+                  </T>
+                  <T color={c.heroText} style={styles.heroSub}>
+                    {x.v < 0 ? '−' : ''}
+                    {moneyWhole(Math.abs(x.v))}
+                  </T>
+                </View>
+              ))}
+            </Row>
+          </GradientCard>
 
-      {cur && (
-        <>
-          <SectionHeader
-            title={`This paycheck · ${weekday(cur.start).slice(0, 3)} ${shortDate(cur.start)}`}
-            action="All paychecks"
-            onAction={() => router.push('/paychecks')}
-          />
-          <WhereItGoes period={cur} />
+          <CheckingRoles checking={checking} all={data.accounts} onChange={reload} />
 
-          <SectionHeader title="Spending each day" />
-          <DailySpending period={cur} selected={day} onSelect={(d) => setDay(d === day ? null : d)} data={data} />
-
-          <SectionHeader title={`Bills this paycheck (${cur.bills.length})`} />
-          <BillTimeline bills={cur.bills} data={data} />
-        </>
-      )}
-
-      {periods.length > 1 && (
-        <>
-          <SectionHeader title="Coming paychecks" action="Details" onAction={() => router.push('/paychecks')} />
-          <Card>
-            <StackedColumns
-              data={periods.map((p) => ({
-                key: p.start,
-                label: `${shortDate(p.start)}`,
-                top: `${moneyWhole(p.perDay)}/d`,
-                a11y: `${shortDate(p.start)}: ${money(p.income)} in, bills ${money(p.billsTotal)}, savings ${money(p.savings)}, ${money(p.toSpend)} to spend, ${money(p.perDay)} a day`,
-                parts: [
-                  { key: 'bills', value: p.billsTotal, color: c.billColor },
-                  { key: 'save', value: p.savings, color: c.saveColor },
-                  { key: 'aside', value: Math.max(0, -p.carry), color: c.textMuted },
-                  { key: 'spend', value: Math.max(0, p.toSpend), color: c.spend },
-                ],
-              }))}
-              onSelect={() => router.push('/paychecks')}
-            />
-            <Legend
-              items={[
-                { label: 'Bills', color: c.billColor },
-                { label: 'Savings', color: c.saveColor },
-                { label: 'Set aside for later bills', color: c.textMuted },
-                { label: 'Spending money', color: c.spend },
+          {/* Spend per day */}
+          <Card style={{ borderColor: c.spend, borderWidth: 1.5 }}>
+            <T variant="small" style={{ fontWeight: '700', letterSpacing: 0.6 }}>
+              YOU CAN SPEND
+            </T>
+            <Row style={{ alignItems: 'flex-end', gap: Spacing.sm }}>
+              <T variant="money" color={c.spend} style={{ fontSize: 40, fontWeight: '800' }}>
+                {moneyWhole(power.perDay)}
+              </T>
+              <T variant="muted" style={{ marginBottom: 8 }}>
+                a day for {power.days} day{power.days === 1 ? '' : 's'}
+              </T>
+            </Row>
+            <T>
+              {power.nextPayday
+                ? `Next paycheck ${weekday(power.nextPayday)}, ${shortDate(power.nextPayday)} (${power.payers.join(' + ')}) · in ${daysBetween(t, power.nextPayday)} day${daysBetween(t, power.nextPayday) === 1 ? '' : 's'}`
+                : 'Add your paychecks to count the days to payday.'}
+            </T>
+            <MoneyBar
+              segments={[
+                ...(power.billsFromSpending
+                  ? [{ key: 'bills', label: 'Bills due before payday', value: power.billsTotal, color: c.billColor }]
+                  : []),
+                { key: 'spend', label: 'To spend', value: Math.max(0, power.toSpend), color: c.spend, note: `${money(power.perDay)}/day` },
               ]}
+              total={power.billsFromSpending ? Math.max(power.available, power.billsTotal) : Math.max(power.available, 0.01)}
             />
+            <T variant="small">
+              From {power.spendingAccount ? power.spendingAccount.name : 'all your checking'} ({money(power.available)}
+              {power.billsFromSpending && power.billsTotal > 0 ? `, minus ${money(power.billsTotal)} in bills due first` : ''}
+              ) ÷ {power.days} days.
+              {power.toSpend < 0 ? ` That's ${money(-power.toSpend)} short before payday.` : ''}
+            </T>
+            {power.billsAccount && (
+              <View style={[styles.note, { backgroundColor: power.billsShort > 0 ? c.warningSoft : c.primarySoft }]}>
+                <T variant="small" color={power.billsShort > 0 ? c.warning : c.primary} style={{ fontWeight: '700' }}>
+                  {power.billsShort > 0
+                    ? `⚠️ ${power.billsAccount.name} is ${money(power.billsShort)} short for the ${money(power.billsTotal)} in bills due before payday`
+                    : `✓ ${power.billsAccount.name} covers the ${money(power.billsTotal)} in bills due before payday`}
+                </T>
+              </View>
+            )}
+            <Pressable onPress={() => router.push('/income')} accessibilityRole="button" hitSlop={6}>
+              <T variant="small" color={c.primary} style={{ fontWeight: '600' }}>
+                Paychecks & commission ›
+              </T>
+            </Pressable>
           </Card>
-        </>
-      )}
 
-      {!noAccounts && (
-        <>
-          <SectionHeader title="Balances" action="Accounts" onAction={() => router.push('/accounts')} />
-          <Row style={{ gap: Spacing.md, alignItems: 'stretch' }}>
-            <Card style={{ flex: 1, gap: 2, padding: Spacing.md }}>
-              <T variant="small">💵 Checking & savings</T>
-              <T variant="money" style={{ fontSize: 20, fontWeight: '700' }}>
-                {moneyWhole(cash)}
+          {/* Recent transactions */}
+          <SectionHeader title="Recent transactions" action="All" onAction={() => router.push('/transactions')} />
+          <Card style={{ paddingVertical: 4 }}>
+            {recent.length === 0 && (
+              <T variant="muted" style={{ paddingVertical: 12 }}>
+                {loading ? 'Loading…' : 'No transactions yet.'}
               </T>
-            </Card>
-            <Card style={{ flex: 1, gap: 2, padding: Spacing.md }}>
-              <T variant="small">💳 Owed on cards</T>
-              <T variant="money" style={{ fontSize: 20, fontWeight: '700' }}>
-                {moneyWhole(cards)}
-              </T>
-            </Card>
-          </Row>
+            )}
+            {recent.map((tx, i) => {
+              const cat = tx.category_id ? catById.get(tx.category_id) : undefined;
+              return (
+                <View key={tx.id}>
+                  {i > 0 && <Divider />}
+                  <Pressable
+                    onPress={() => router.push({ pathname: '/transaction/[id]', params: { id: tx.id } })}
+                    style={({ pressed }) => [{ paddingVertical: 10 }, pressed && { opacity: 0.6 }]}>
+                    <Row style={{ justifyContent: 'space-between' }}>
+                      <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
+                        <IconBubble emoji={categoryEmoji(cat)} color={cat?.color ?? c.textMuted} size={32} />
+                        <View style={{ flexShrink: 1 }}>
+                          <T numberOfLines={1} style={tx.excluded ? { opacity: 0.5 } : undefined}>
+                            {tx.merchant || tx.description}
+                          </T>
+                          <T variant="small" numberOfLines={1}>
+                            {cat?.name ?? 'Uncategorized'} · {shortDate(tx.date)}
+                            {tx.excluded ? ' · not counted' : ''}
+                          </T>
+                        </View>
+                      </Row>
+                      <T variant="money" color={tx.amount > 0 ? c.positive : undefined}>
+                        {tx.amount > 0 ? '+' : ''}
+                        {money(tx.amount)}
+                      </T>
+                    </Row>
+                  </Pressable>
+                </View>
+              );
+            })}
+          </Card>
+
+          {/* This month */}
+          <SectionHeader title="Spending this month" action="Reports" onAction={() => router.push('/reports')} />
+          <Card>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <T variant="heading">{money(totals.spent)} spent</T>
+              <T variant="small">{money(totals.income)} came in</T>
+            </Row>
+            {plannedMonth > 0 && (
+              <>
+                <ProgressBar value={totals.spent / plannedMonth} color={totals.spent > plannedMonth ? c.negative : c.spend} />
+                <T variant="small">
+                  {totals.spent <= plannedMonth
+                    ? `${money(plannedMonth - totals.spent)} left of your ${money(plannedMonth)} monthly budget (bills + categories)`
+                    : `${money(totals.spent - plannedMonth)} over your ${money(plannedMonth)} monthly budget`}
+                </T>
+              </>
+            )}
+            {byCat.slice(0, 4).map(({ categoryId, amount }) => {
+              const cat = categoryId ? catById.get(categoryId) : undefined;
+              return (
+                <MeterRow
+                  key={categoryId ?? 'none'}
+                  label={cat?.name ?? 'Uncategorized'}
+                  icon={categoryEmoji(cat)}
+                  color={cat?.color}
+                  value={amount}
+                  max={byCat[0].amount}
+                  limit={cat?.monthly_budget ?? null}
+                  figure={money(amount)}
+                  onPress={() => router.push({ pathname: '/category/[id]', params: { id: categoryId ?? 'none', months: '1' } })}
+                />
+              );
+            })}
+            <Button title="Budget" kind="secondary" onPress={() => router.push('/budget')} />
+          </Card>
+
+          {/* Recurring bills */}
+          <SectionHeader title="Upcoming bills" action="Bills & debt" onAction={() => router.push('/bills')} />
+          <Card style={{ gap: Spacing.sm }}>
+            {upcoming.length === 0 && (
+              <T variant="muted">No bills found yet. They&apos;re picked up from your bank activity, or add your own.</T>
+            )}
+            {upcoming.map((b) => (
+              <UpcomingBill key={b.id} bill={b} data={data} paid={paidFor(b.refId, b.date)} />
+            ))}
+            <Button title="Manage bills & debt" kind="secondary" onPress={() => router.push('/bills')} />
+          </Card>
+
+          {/* Goals */}
+          <SectionHeader title="Goals" action="+ New goal" onAction={() => router.push({ pathname: '/goal/[id]', params: { id: 'new' } })} />
+          <Goals goals={goals} />
         </>
       )}
     </Screen>
   );
 }
 
-/** The hero: safe to spend today, and what's left until payday. */
-export function SafeToSpend({ period: p }: { period: PayPeriod }) {
+/** Which checking account is for spending and which pays the bills. */
+function CheckingRoles({ checking, all, onChange }: { checking: Account[]; all: Account[]; onChange: () => void }) {
   const c = useTheme();
-  const pr = p.progress!;
-  const over = pr.left < 0;
-  const payday = addDays(p.end, 1);
-  const used = p.toSpend > 0 ? Math.min(1, Math.max(0, pr.spent / p.toSpend)) : 1;
+  const [busy, setBusy] = useState<string | null>(null);
+  if (!checking.length) return null;
+  const next = (r: Account['role']) => (r === null ? 'spending' : r === 'spending' ? 'bills' : null);
   return (
-    <GradientCard colors={c.gradMoney}>
-      <T color={c.heroMuted} style={styles.heroLabel}>
-        SAFE TO SPEND TODAY
-      </T>
-      <Row style={{ alignItems: 'flex-end', gap: Spacing.sm }}>
-        <T color={c.heroText} style={styles.heroValue} numberOfLines={1} adjustsFontSizeToFit>
-          {moneyWhole(Math.max(0, pr.perDayLeft))}
-        </T>
-        <T color={c.heroMuted} style={{ fontSize: 16, marginBottom: 8 }}>
-          a day
-        </T>
-      </Row>
-      <T color={c.heroText} style={{ fontSize: 15 }}>
-        {over
-          ? `Over by ${money(-pr.left)} this pay period`
-          : `${money(pr.left)} left until payday ${weekday(payday).slice(0, 3)} ${shortDate(payday)} · ${pr.daysLeft} day${pr.daysLeft === 1 ? '' : 's'}`}
-      </T>
-      <View style={[styles.heroTrack, { backgroundColor: 'rgba(255,255,255,0.25)' }]}>
-        <View style={{ width: `${used * 100}%`, height: '100%', backgroundColor: c.heroText, borderRadius: 4 }} />
-      </View>
+    <Card style={{ gap: Spacing.sm }}>
       <Row style={{ justifyContent: 'space-between' }}>
-        <T color={c.heroMuted} style={{ fontSize: 13 }}>
-          Spent {money(pr.spent)}
-          {pr.spentToday > 0 ? ` (${money(pr.spentToday)} today)` : ''}
-        </T>
-        <T color={c.heroMuted} style={{ fontSize: 13 }}>
-          of {money(p.toSpend)}
-        </T>
+        <T variant="heading">Checking accounts</T>
+        <T variant="small">Tap to set: spending / bills</T>
       </Row>
-    </GradientCard>
-  );
-}
-
-/** Where this paycheck goes: bills, savings, set aside, spent, left. */
-export function WhereItGoes({ period: p }: { period: PayPeriod }) {
-  const c = useTheme();
-  const pr = p.progress!;
-  return (
-    <Card>
-      <Row style={{ justifyContent: 'space-between' }}>
-        <View style={{ flexShrink: 1 }}>
-          <T variant="heading">{money(p.income)} coming in</T>
-          <T variant="small" numberOfLines={2}>
-            {p.deposits.map((d) => d.name).join(' + ')} · through {weekday(p.end).slice(0, 3)} {shortDate(p.end)} ({p.days}{' '}
-            days)
-          </T>
-        </View>
-      </Row>
-      <MoneyBar
-        total={p.income + Math.max(0, p.carry)}
-        segments={[
-          { key: 'bills', label: 'Bills due', value: p.billsTotal, color: c.billColor },
-          { key: 'save', label: 'Savings', value: p.savings, color: c.saveColor },
-          ...(p.carry < 0
-            ? [{ key: 'aside', label: 'Set aside for later bills', value: -p.carry, color: c.textMuted }]
-            : []),
-          { key: 'spent', label: 'Spent so far', value: pr.spent, color: c.spend },
-          { key: 'left', label: 'Left to spend', value: Math.max(0, pr.left), color: c.track, note: `${money(pr.perDayLeft)}/day` },
-        ]}
-      />
-      {p.carry > 0 && (
-        <T variant="small">
-          Includes {money(p.carry)} set aside from earlier paychecks for the bills due now.
-        </T>
-      )}
+      {checking.map((a) => (
+        <Pressable
+          key={a.id}
+          disabled={busy === a.id}
+          onPress={async () => {
+            setBusy(a.id);
+            try {
+              await setAccountRole(a, next(a.role), all);
+              onChange();
+            } finally {
+              setBusy(null);
+            }
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`${label(a)}, ${a.role ?? 'no role'}. Tap to change`}
+          style={({ pressed }) => ({ opacity: pressed || busy === a.id ? 0.6 : 1 })}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
+              <IconBubble emoji={a.role === 'spending' ? '🛒' : a.role === 'bills' ? '🧾' : '🏦'} color={a.role === 'spending' ? c.spend : c.billColor} size={32} />
+              <View style={{ flexShrink: 1 }}>
+                <T numberOfLines={1}>{label(a)}</T>
+                <Badge
+                  text={a.role === 'spending' ? 'FOR SPENDING' : a.role === 'bills' ? 'FOR BILLS & CARDS' : 'SET ROLE ›'}
+                  tone={a.role ? 'primary' : 'neutral'}
+                />
+              </View>
+            </Row>
+            <View style={{ alignItems: 'flex-end' }}>
+              <T variant="money">{money(usable(a))}</T>
+              {a.balance_available != null && a.balance_ledger != null && Math.abs(a.balance_available - a.balance_ledger) > 0.5 && (
+                <T variant="small">{money(a.balance_ledger)} posted</T>
+              )}
+            </View>
+          </Row>
+        </Pressable>
+      ))}
     </Card>
   );
 }
 
-/** Spending per day this pay period, against what you planned per day. */
-export function DailySpending({
-  period: p,
-  selected,
-  onSelect,
+function UpcomingBill({
+  bill,
   data,
+  paid,
 }: {
-  period: PayPeriod;
-  selected: string | null;
-  onSelect: (d: string) => void;
-  data: ReturnType<typeof useHouseholdData>['data'];
+  bill: { refId: string; name: string; date: string; amount: number };
+  data: HouseholdData;
+  paid: boolean;
 }) {
   const c = useTheme();
-  const t = today();
-  const daily = p.progress!.daily;
-  const catById = new Map(data.categories.map((x) => [x.id, x]));
-  const sel = selected ?? t;
-  const items = data.recent
-    .filter((a) => a.date === sel && !a.bill_id)
-    .sort((a, b) => a.amount - b.amount);
-  const selSpent = daily.find((d) => d.date === sel)?.spent ?? 0;
+  const full = data.bills.find((x) => x.id === bill.refId);
+  const cat = full?.category_id ? data.categories.find((x) => x.id === full.category_id) : null;
+  const inDays = daysBetween(today(), bill.date);
   return (
-    <Card>
-      <Columns
-        data={daily.map((d) => ({
-          key: d.date,
-          label: d.date === t ? 'Today' : `${dayLetter(d.date)}${Number(d.date.slice(8))}`,
-          value: d.spent,
-          color: d.spent > p.perDay ? c.negative : c.spend,
-          faded: d.date > t,
-          a11y: `${weekday(d.date)} ${shortDate(d.date)}: ${money(d.spent)} spent`,
-        }))}
-        target={p.perDay}
-        selected={sel}
-        onSelect={onSelect}
-      />
-      <Legend
-        items={[
-          { label: 'Spent', color: c.spend },
-          { label: 'Over the day’s amount', color: c.negative },
-          { label: `Planned ${money(p.perDay)}/day`, color: c.text, dashed: true },
-        ]}
-      />
-      <View style={{ gap: 6 }}>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <T style={{ fontWeight: '700' }}>
-            {sel === t ? 'Today' : `${weekday(sel)}, ${shortDate(sel)}`}
+    <Pressable
+      onPress={() => router.push({ pathname: '/bill/[id]', params: { id: bill.refId } })}
+      accessibilityRole="button"
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+      <Row style={{ gap: Spacing.md }}>
+        <View style={[styles.dateChip, { backgroundColor: paid ? c.primarySoft : c.track }]}>
+          <T variant="small" style={{ fontSize: 10, fontWeight: '700' }}>
+            {weekday(bill.date).slice(0, 3).toUpperCase()}
           </T>
-          <T variant="money">{money(selSpent)}</T>
-        </Row>
-        {items.length === 0 && <T variant="small">{sel > t ? 'Still to come.' : 'Nothing spent.'}</T>}
-        {items.slice(0, 8).map((a) => {
-          const cat = a.category_id ? catById.get(a.category_id) : undefined;
-          return (
-            <Pressable
-              key={a.id}
-              onPress={() => router.push({ pathname: '/transaction/[id]', params: { id: a.id } })}
-              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <Row style={{ gap: Spacing.sm, flexShrink: 1 }}>
-                  <IconBubble emoji={categoryEmoji(cat)} color={cat?.color ?? c.textMuted} size={28} />
-                  <T numberOfLines={1} style={{ flexShrink: 1 }}>
-                    {a.merchant || a.description}
-                  </T>
-                </Row>
-                <T variant="money" color={a.amount > 0 ? c.positive : undefined}>
-                  {a.amount > 0 ? '+' : ''}
-                  {money(a.amount)}
-                </T>
-              </Row>
-            </Pressable>
-          );
-        })}
-      </View>
-    </Card>
+          <T style={{ fontWeight: '800', fontSize: 17 }}>{Number(bill.date.slice(8))}</T>
+        </View>
+        <IconBubble emoji={full ? billEmoji(full, cat) : '🧾'} color={c.billColor} size={32} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <T numberOfLines={1} style={{ fontWeight: '600', opacity: paid ? 0.6 : 1 }}>
+            {bill.name}
+          </T>
+          <Badge
+            text={paid ? '✓ Paid' : inDays === 0 ? 'Due today' : `In ${inDays} day${inDays === 1 ? '' : 's'}`}
+            tone={paid ? 'primary' : inDays <= 2 ? 'warning' : 'neutral'}
+          />
+        </View>
+        <T variant="money" style={{ opacity: paid ? 0.6 : 1 }}>
+          {money(bill.amount)}
+        </T>
+      </Row>
+    </Pressable>
   );
 }
 
-/** Bills due this pay period, by date, with paid / due status. */
-export function BillTimeline({ bills, data }: { bills: PeriodBill[]; data: ReturnType<typeof useHouseholdData>['data'] }) {
+function Goals({ goals }: { goals: Goal[] }) {
   const c = useTheme();
-  const t = today();
-  if (!bills.length) {
+  if (!goals.length) {
     return (
       <Card>
-        <T variant="muted">No bills due before your next payday. 🎉</T>
+        <T variant="heading">Save for something</T>
+        <T variant="muted">
+          Make a goal (a trip, an emergency fund, a car), then mark transfers to savings as going toward it.
+        </T>
+        <Button title="+ New goal" onPress={() => router.push({ pathname: '/goal/[id]', params: { id: 'new' } })} />
       </Card>
     );
   }
   return (
-    <Card style={{ gap: Spacing.sm }}>
-      {bills.map((b) => {
-        const full = data.bills.find((x) => x.id === b.billId);
-        const cat = full?.category_id ? data.categories.find((x) => x.id === full.category_id) : null;
-        const inDays = daysBetween(t, b.date);
-        const status = b.paid
-          ? { text: '✓ Paid', tone: 'primary' as const }
-          : inDays < 0
-            ? { text: `Was due ${shortDate(b.date)}`, tone: 'warning' as const }
-            : inDays === 0
-              ? { text: 'Due today', tone: 'warning' as const }
-              : { text: `In ${inDays} day${inDays === 1 ? '' : 's'}`, tone: 'neutral' as const };
+    <Card style={{ gap: Spacing.md }}>
+      {goals.map((g) => {
+        const pct = Math.min(1, g.saved / g.target);
         return (
           <Pressable
-            key={b.key}
-            onPress={() => router.push({ pathname: '/bill/[id]', params: { id: b.billId } })}
+            key={g.id}
+            onPress={() => router.push({ pathname: '/goal/[id]', params: { id: g.id } })}
             accessibilityRole="button"
-            accessibilityLabel={`${b.name}, ${money(b.amount)}, due ${weekday(b.date)} ${shortDate(b.date)}, ${status.text}`}
-            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
-            <Row style={{ gap: Spacing.md }}>
-              <View style={[styles.dateChip, { backgroundColor: b.paid ? c.primarySoft : c.track }]}>
-                <T variant="small" style={{ fontSize: 10, fontWeight: '700' }}>
-                  {weekday(b.date).slice(0, 3).toUpperCase()}
-                </T>
-                <T style={{ fontWeight: '800', fontSize: 17 }}>{Number(b.date.slice(8))}</T>
-              </View>
-              <IconBubble emoji={full ? billEmoji(full, cat) : '🧾'} color={c.billColor} size={32} />
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <T numberOfLines={1} style={{ fontWeight: '600', opacity: b.paid ? 0.6 : 1 }}>
-                  {b.name}
-                </T>
-                <Badge text={status.text} tone={status.tone} />
-              </View>
-              <T variant="money" style={{ opacity: b.paid ? 0.6 : 1 }}>
-                {money(b.amount)}
+            accessibilityLabel={`${g.name}: ${money(g.saved)} of ${money(g.target)}`}
+            style={({ pressed }) => [{ gap: 6 }, pressed && { opacity: 0.6 }]}>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <T style={{ fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
+                {g.emoji ?? '🎯'} {g.name}
+              </T>
+              <T variant="money">
+                {moneyWhole(g.saved)} <T variant="small">of {moneyWhole(g.target)}</T>
               </T>
             </Row>
+            <ProgressBar value={pct} color={c.saveColor} />
+            <T variant="small">
+              {Math.round(pct * 100)}%
+              {g.target_date
+                ? ` · by ${new Date(g.target_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`
+                : ''}
+              {g.saved < g.target ? ` · ${money(g.target - g.saved)} to go` : ' · reached 🎉'}
+            </T>
           </Pressable>
         );
       })}
@@ -384,7 +496,9 @@ export function BillTimeline({ bills, data }: { bills: PeriodBill[]; data: Retur
 const styles = StyleSheet.create({
   pill: { borderWidth: StyleSheet.hairlineWidth, borderRadius: Radius.pill, paddingHorizontal: 14, paddingVertical: 8 },
   heroLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
-  heroValue: { fontSize: 48, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  heroTrack: { height: 8, borderRadius: 4, overflow: 'hidden', marginTop: Spacing.sm },
+  heroValue: { fontSize: 44, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  heroDivider: { height: StyleSheet.hairlineWidth, opacity: 0.4, marginVertical: Spacing.sm },
+  heroSub: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
   dateChip: { width: 44, borderRadius: Radius.md, paddingVertical: 4, alignItems: 'center' },
+  note: { borderRadius: Radius.md, padding: Spacing.sm },
 });

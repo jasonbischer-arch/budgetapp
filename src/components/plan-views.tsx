@@ -1,3 +1,5 @@
+// Bills, income and budget views, shared by the Bills & debt, Paychecks and
+// Budget screens.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -65,39 +67,6 @@ import {
 } from '@/lib/schedule';
 import { callFunction } from '@/lib/supabase';
 import { billEmoji, categoryEmoji } from '@/lib/visuals';
-
-type Section = 'month' | 'bills' | 'income' | 'budget';
-const SECTIONS: { value: Section; label: string }[] = [
-  { value: 'month', label: 'Month' },
-  { value: 'bills', label: 'Bills' },
-  { value: 'income', label: 'Income' },
-  { value: 'budget', label: 'Budgets' },
-];
-
-export default function PlanScreen() {
-  // Links can open a section directly, e.g. /plan?section=budget.
-  const params = useLocalSearchParams<{ section?: string }>();
-  const [section, setSection] = useState<Section>('month');
-  const { data, loading, error, reload } = useHouseholdData();
-  useEffect(() => {
-    const wanted = SECTIONS.find((x) => x.value === params.section);
-    if (wanted) setSection(wanted.value);
-  }, [params.section]);
-
-  return (
-    <Screen refreshing={loading} onRefresh={reload}>
-      <T variant="title" style={{ marginTop: Spacing.sm }}>
-        Budget
-      </T>
-      <Segmented options={SECTIONS} value={section} onChange={setSection} />
-      <ErrorText message={error} />
-      {section === 'month' && <MonthView data={data} />}
-      {section === 'bills' && <BillsView data={data} reload={reload} />}
-      {section === 'income' && <IncomeView data={data} reload={reload} />}
-      {section === 'budget' && <BudgetView data={data} reload={reload} />}
-    </Screen>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Month: where every dollar goes each month
@@ -209,7 +178,7 @@ function frequencyLabel(f: string, dueDay: number, dueMonth: number | null) {
   return `Due ${monthShort(dueMonth ?? 1)} ${dueDay} yearly`;
 }
 
-function BillsView({ data, reload }: { data: HouseholdData; reload: () => void }) {
+export function BillsView({ data, reload }: { data: HouseholdData; reload: () => void }) {
   const c = useTheme();
   const [link, setLink] = useState<{ token: string; itemId: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -468,7 +437,7 @@ function scheduleLabel(s: Pick<IncomeSource, 'frequency' | 'day1' | 'day2' | 'an
 }
 
 /** Estimated commission per month: a slow month and a good month. */
-function CommissionCard() {
+export function CommissionCard() {
   const c = useTheme();
   const { household, refreshHousehold } = useAuth();
   const [low, setLow] = useState(household?.commission_low != null ? String(household.commission_low) : '');
@@ -538,7 +507,7 @@ function CommissionCard() {
   );
 }
 
-function IncomeView({ data, reload }: { data: HouseholdData; reload: () => void }) {
+export function IncomeView({ data, reload }: { data: HouseholdData; reload: () => void }) {
   const c = useTheme();
   const { household } = useAuth();
   const [checking, setChecking] = useState(false);
@@ -655,7 +624,7 @@ function IncomeView({ data, reload }: { data: HouseholdData; reload: () => void 
 // Budget: automatic budgets, fixed vs variable, where to cut
 // ---------------------------------------------------------------------------
 
-function BudgetView({ data, reload }: { data: HouseholdData; reload: () => void }) {
+export function BudgetView({ data, reload }: { data: HouseholdData; reload: () => void }) {
   const c = useTheme();
   const { household, refreshHousehold } = useAuth();
   const [err, setErr] = useState<string | null>(null);

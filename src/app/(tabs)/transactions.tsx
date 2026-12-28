@@ -1,12 +1,13 @@
-// Spending: a month at a glance — total, day by day, by category against
-// your budgets — then every transaction, grouped by day.
-import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Pressable, View } from 'react-native';
+// Transactions: every transaction for a month, where the money went (by
+// category), filters by account and search. Tap one to recategorize it,
+// leave it out, or mark it toward a goal.
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import { Columns, Legend } from '@/components/charts';
 import { MonthPicker, useMonth } from '@/components/month-picker';
-import { Card, Divider, ErrorText, IconBubble, Input, MeterRow, Row, Screen, SectionHeader, T } from '@/components/ui';
+import { Card, Chip, Divider, ErrorText, IconBubble, Input, MeterRow, Row, Screen, SectionHeader, T } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { fetchAccounts, fetchCategories, fetchTransactions, monthRange, useQuery } from '@/lib/data';
@@ -16,12 +17,18 @@ import { spendingByCategory, totalsFor } from '@/lib/insights';
 import { addDays, today } from '@/lib/schedule';
 import { categoryEmoji } from '@/lib/visuals';
 
-export default function Spending() {
+export default function Transactions() {
   const c = useTheme();
   const month = useMonth();
   const range = monthRange(month.year, month.index);
   const monthKey = range.from.slice(0, 8) + '01';
-  const [search, setSearch] = useState('');
+  const params = useLocalSearchParams<{ q?: string }>();
+  const [search, setSearch] = useState(params.q ?? '');
+  const [account, setAccount] = useState<string | null>(null);
+  const [onlyCat, setOnlyCat] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (params.q) setSearch(params.q);
+  }, [params.q]);
   const [day, setDay] = useState<string | null>(null);
   const house = useHouseholdData();
 
@@ -53,7 +60,7 @@ export default function Spending() {
   const maxCat = byCategory[0]?.amount ?? 0;
 
   // Money out per day (not transfers, savings or excluded).
-  const visible = data.txns.filter((t) => !hiddenAccounts.has(t.account_id));
+  const visible = data.txns.filter((t) => !hiddenAccounts.has(t.account_id) && (!account || t.account_id === account));
   const isSpend = (t: (typeof visible)[number]) => {
     const kind = t.category_id ? catById.get(t.category_id)?.kind : undefined;
     return !t.excluded && kind !== 'transfer' && kind !== 'savings' && kind !== 'income';
@@ -74,6 +81,7 @@ export default function Spending() {
   const rows = visible.filter(
     (t) =>
       (!day || t.date === day) &&
+      (onlyCat === undefined || t.category_id === onlyCat) &&
       (!q ||
         t.description.toLowerCase().includes(q) ||
         (t.merchant ?? '').toLowerCase().includes(q) ||
@@ -90,7 +98,7 @@ export default function Spending() {
         house.reload();
       }}>
       <Row style={{ justifyContent: 'space-between', marginTop: Spacing.sm }}>
-        <T variant="title">Spending</T>
+        <T variant="title">Transactions</T>
         <Pressable accessibilityRole="button" onPress={() => router.push('/categories')} hitSlop={8}>
           <T color={c.primary} style={{ fontWeight: '600' }}>
             🏷️ Categories
@@ -98,6 +106,19 @@ export default function Spending() {
         </Pressable>
       </Row>
       <MonthPicker month={month} />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
+        <Chip label="All accounts" selected={!account} onPress={() => setAccount(null)} />
+        {data.accounts
+          .filter((a) => !a.hidden && (a.type === 'depository' || a.type === 'credit'))
+          .map((a) => (
+            <Chip
+              key={a.id}
+              label={a.nickname || `${a.name}${a.last_four ? ` ••${a.last_four}` : ''}`}
+              selected={account === a.id}
+              onPress={() => setAccount(account === a.id ? null : a.id)}
+            />
+          ))}
+      </ScrollView>
       <ErrorText message={error ?? house.error} />
 
       {/* The month in three numbers */}
@@ -144,7 +165,7 @@ export default function Spending() {
         </T>
       </Card>
 
-      <SectionHeader title="By category" />
+      <SectionHeader title="Where it went" action="Edit categories" onAction={() => router.push('/categories')} />
       <Card>
         {byCategory.length === 0 && <T variant="muted">No spending this month.</T>}
         {byCategory.map(({ categoryId, amount }) => {
@@ -161,11 +182,7 @@ export default function Spending() {
               limit={budget}
               figure={money(amount)}
               detail={budget ? `${money(budget)} budget · ${amount > budget ? `${money(amount - budget)} over` : `${money(budget - amount)} left`}` : undefined}
-              onPress={
-                month.isCurrent
-                  ? () => router.push({ pathname: '/category/[id]', params: { id: categoryId ?? 'none', months: '1' } })
-                  : undefined
-              }
+              onPress={() => setOnlyCat(onlyCat === (categoryId ?? null) ? undefined : (categoryId ?? null))}
             />
           );
         })}
@@ -174,7 +191,14 @@ export default function Spending() {
         )}
       </Card>
 
-      <SectionHeader title={day ? `Transactions · ${shortDate(day)}` : 'Transactions'} />
+      <SectionHeader
+        title={`${onlyCat !== undefined ? `${onlyCat ? (catById.get(onlyCat)?.name ?? 'Category') : 'Uncategorized'} · ` : ''}${day ? shortDate(day) : 'All transactions'}`}
+        action={onlyCat !== undefined || day ? 'Show all' : undefined}
+        onAction={() => {
+          setOnlyCat(undefined);
+          setDay(null);
+        }}
+      />
       <Input placeholder="Search" value={search} onChangeText={setSearch} autoCorrect={false} />
       {rows.length === 0 && (
         <Card>

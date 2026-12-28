@@ -25,36 +25,36 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Today',
-          tabBarIcon: icon({ ios: 'sun.max.fill', android: 'today', web: 'today' }),
-        }}
-      />
-      <Tabs.Screen
-        name="paychecks"
-        options={{
-          title: 'Paychecks',
-          tabBarIcon: icon({ ios: 'calendar', android: 'event', web: 'event' }),
-        }}
-      />
-      <Tabs.Screen
-        name="transactions"
-        options={{
-          title: 'Spending',
-          tabBarIcon: icon({ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }),
-        }}
-      />
-      <Tabs.Screen
-        name="plan"
-        options={{
-          title: 'Budget',
-          tabBarIcon: icon({ ios: 'list.bullet.rectangle', android: 'receipt_long', web: 'receipt_long' }),
+          title: 'Home',
+          tabBarIcon: icon({ ios: 'house.fill', android: 'home', web: 'home' }),
         }}
       />
       <Tabs.Screen
         name="networth"
         options={{
-          title: 'Net worth',
-          tabBarIcon: icon({ ios: 'chart.line.uptrend.xyaxis', android: 'trending_up', web: 'trending_up' }),
+          title: 'Accounts',
+          tabBarIcon: icon({ ios: 'building.columns.fill', android: 'account_balance', web: 'account_balance' }),
+        }}
+      />
+      <Tabs.Screen
+        name="transactions"
+        options={{
+          title: 'Transactions',
+          tabBarIcon: icon({ ios: 'list.bullet', android: 'list', web: 'list' }),
+        }}
+      />
+      <Tabs.Screen
+        name="reports"
+        options={{
+          title: 'Reports',
+          tabBarIcon: icon({ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }),
+        }}
+      />
+      <Tabs.Screen
+        name="budget"
+        options={{
+          title: 'Budget',
+          tabBarIcon: icon({ ios: 'chart.pie.fill', android: 'pie_chart', web: 'pie_chart' }),
         }}
       />
     </Tabs>

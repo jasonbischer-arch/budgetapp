@@ -20,6 +20,8 @@ export interface Account {
   net_worth_excluded: boolean;
   /** Net worth group you moved it to (e.g. 'other'); null = automatic. */
   net_worth_kind: string | null;
+  /** Checking accounts: 'spending' (everyday) or 'bills' (pays bills and cards). */
+  role: 'spending' | 'bills' | null;
 }
 
 export interface BankItem {
@@ -190,6 +192,8 @@ export interface Transaction {
   category_id: string | null;
   notes: string | null;
   excluded: boolean;
+  /** Marked as going toward a savings goal. */
+  goal_id: string | null;
 }
 
 /**
@@ -295,9 +299,10 @@ export async function fetchTransactions(opts: { from?: string; to?: string; limi
 
 export async function updateTransaction(
   id: string,
-  patch: Partial<Pick<Transaction, 'category_id' | 'notes' | 'excluded'>>,
+  patch: Partial<Pick<Transaction, 'category_id' | 'notes' | 'excluded' | 'goal_id'>>,
 ) {
   unwrap(await supabase.from('transactions').update(patch).eq('id', id));
+  clearQueryCache();
 }
 
 /** Places whose transactions are all left out of the budget (e.g. DraftKings). */
@@ -368,6 +373,83 @@ export async function updateAccountNetWorth(
 
 export async function setAccountHidden(id: string, hidden: boolean) {
   unwrap(await supabase.from('accounts').update({ hidden }).eq('id', id));
+}
+
+/** Marks a checking account as the one for spending or for bills (only one of each). */
+export async function setAccountRole(account: Pick<Account, 'id'>, role: 'spending' | 'bills' | null, others: Account[]) {
+  if (role) {
+    const holders = others.filter((a) => a.role === role && a.id !== account.id).map((a) => a.id);
+    if (holders.length) unwrap(await supabase.from('accounts').update({ role: null }).in('id', holders));
+  }
+  unwrap(await supabase.from('accounts').update({ role }).eq('id', account.id));
+  clearQueryCache();
+}
+
+// ---------------------------------------------------------------------------
+// Goals
+// ---------------------------------------------------------------------------
+
+export interface Goal {
+  id: string;
+  name: string;
+  emoji: string | null;
+  target: number;
+  target_date: string | null;
+  starting_amount: number;
+  /** Starting amount + the transactions you marked toward it. */
+  saved: number;
+  /** How many transactions are marked toward it. */
+  count: number;
+}
+
+export type GoalInput = Pick<Goal, 'name' | 'emoji' | 'target' | 'target_date' | 'starting_amount'>;
+
+export async function fetchGoals(): Promise<Goal[]> {
+  const [goals, marked] = await Promise.all([
+    supabase.from('goals').select('id, name, emoji, target, target_date, starting_amount').order('created_at'),
+    supabase.from('transactions').select('goal_id, amount').not('goal_id', 'is', null).limit(5000),
+  ]);
+  const rows = unwrap(goals) as Omit<Goal, 'saved' | 'count'>[];
+  const txns = unwrap(marked) as { goal_id: string; amount: number }[];
+  return rows.map((g) => {
+    const mine = txns.filter((t) => t.goal_id === g.id);
+    // A transfer toward a goal counts once, whichever side you marked.
+    const moved = mine.reduce((s, t) => s + Math.abs(Number(t.amount)), 0);
+    return {
+      ...g,
+      target: Number(g.target),
+      starting_amount: Number(g.starting_amount),
+      saved: Math.round((Number(g.starting_amount) + moved) * 100) / 100,
+      count: mine.length,
+    };
+  });
+}
+
+export async function saveGoal(householdId: string, goal: GoalInput & { id?: string }): Promise<string> {
+  if (goal.id) {
+    const { id, ...rest } = goal;
+    unwrap(await supabase.from('goals').update(rest).eq('id', id));
+    return id;
+  }
+  const row = unwrap(
+    await supabase.from('goals').insert({ ...goal, household_id: householdId }).select('id').single(),
+  ) as { id: string };
+  return row.id;
+}
+
+export async function deleteGoal(id: string) {
+  unwrap(await supabase.from('goals').delete().eq('id', id));
+}
+
+/** Transactions marked toward a goal, newest first. */
+export async function fetchGoalTransactions(goalId: string) {
+  return unwrap(
+    await supabase
+      .from('transactions')
+      .select('id, date, amount, description, merchant')
+      .eq('goal_id', goalId)
+      .order('date', { ascending: false }),
+  ) as { id: string; date: string; amount: number; description: string; merchant: string | null }[];
 }
 
 /** First day of a month and of the next month, as YYYY-MM-DD. */
@@ -556,6 +638,40 @@ export async function fetchCategoryTransactions(opts: {
     account_id: string;
   }[];
   return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
+}
+
+/** A transaction as the reports see it: how it counts (income, spending...). */
+export interface FlowTxn {
+  id: string;
+  date: string;
+  month: string;
+  amount: number;
+  flow: 'income' | 'spending' | 'refund' | 'saved' | 'excluded' | 'ignored';
+  category_id: string | null;
+  account_id: string;
+  merchant: string | null;
+  description: string;
+  bill_id: string | null;
+}
+
+/** Every counted transaction since a date (paged: the API returns 1,000 rows at a time). */
+export async function fetchFlowTxns(from: string): Promise<FlowTxn[]> {
+  const out: FlowTxn[] = [];
+  for (let page = 0; page < 20; page++) {
+    const rows = unwrap(
+      await supabase
+        .from('transaction_flows')
+        .select('id, date, month, amount, flow, category_id, account_id, merchant, description, bill_id')
+        .in('flow', ['income', 'spending', 'refund', 'saved'])
+        .gte('date', from)
+        .order('date', { ascending: false })
+        .order('id')
+        .range(page * 1000, page * 1000 + 999),
+    ) as FlowTxn[];
+    out.push(...rows.map((r) => ({ ...r, amount: Number(r.amount) })));
+    if (rows.length < 1000) break;
+  }
+  return out;
 }
 
 /** Spending, refunds and bill payments since a date (for pay periods), newest first. */

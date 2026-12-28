@@ -35,3 +35,25 @@ assert(currentBalance({ balance: 14625, apr: 6.9, payment: 425.67, balanceDate: 
   assert(assetEstimate({ value: 1000, valueDate: "2026-11-25", annualPct: 0, monthly: 100, today: "2027-11-25" }) > 2190, "0% return still adds contributions");
   assert(Math.abs(assetProjection(50000, 6, 1000, 12) - 65339) < 30, "a year from now projection");
 }
+
+{
+  const { debtPlan } = await import("../src/lib/debt.ts");
+  const debts = [
+    { id: "card", name: "Card", balance: 6848.94, apr: 29.99, payment: 200 },
+    { id: "car", name: "Car", balance: 30000, apr: 6.5, payment: 677.69 },
+    { id: "student", name: "Student", balance: 5468.56, apr: 4.5, payment: 134.71 },
+  ];
+  const base = debtPlan(debts, 0, "avalanche", "2026-12-28");
+  const fast = debtPlan(debts, 500, "avalanche", "2026-12-28");
+  const snow = debtPlan(debts, 500, "snowball", "2026-12-28");
+  console.log("  base", base.months, base.interest, "| +500 avalanche", fast.months, fast.interest, "| +500 snowball", snow.months, snow.interest);
+  assert(base.months != null && fast.months! < base.months!, "an extra $500/mo pays everything off sooner");
+  assert(fast.interest < base.interest, "and costs less interest");
+  assert(fast.interest <= snow.interest + 0.01, "avalanche (highest rate first) costs the least interest");
+  const cardFast = fast.debts.find((d) => d.id === "card")!.months!;
+  const cardBase = base.debts.find((d) => d.id === "card")!.months!;
+  assert(cardFast < cardBase, "the extra goes to the 29.99% card first");
+  assert(fast.timeline[0] > fast.timeline[fast.timeline.length - 1] && fast.timeline.at(-1) === 0, "timeline runs down to $0");
+  const never = debtPlan([{ id: "x", name: "x", balance: 10000, apr: 30, payment: 100 }], 0, "avalanche", "2026-12-28");
+  assert(never.months === null, "a payment below the interest never pays off");
+}
