@@ -55,6 +55,16 @@ function loanKind(t: FlowTxn, k: { provider_categories: string[] } | undefined) 
   return { key, ...(LOANS[key] ?? { label: '🏦 Other loans', color: '#475569' }) };
 }
 
+const OWN_LOAN: Record<string, RegExp> = {
+  MORTGAGE_PAYMENT: /mortgage/i,
+  CAR_PAYMENT: /\b(auto|car)\b/i,
+  STUDENT_LOAN_PAYMENT: /student/i,
+};
+function ownLoanCategory<K extends { name: string; kind: string; counted: boolean }>(key: string, cats: K[]) {
+  const re = OWN_LOAN[key];
+  return (re && cats.find((x) => x.kind === 'expense' && x.counted !== false && re.test(x.name))) || null;
+}
+
 /** Who paid / where it went, without bank filler. */
 const place = (t: FlowTxn) => (t.merchant?.trim() || t.description).replace(/\s+/g, ' ').slice(0, 40);
 
@@ -222,16 +232,20 @@ export default function Reports() {
     const buckets = new Map<string, { label: string; color: string; group: 'fixed' | 'everyday'; txns: FlowTxn[] }>();
     for (const t of spending) {
       const k = t.category_id ? catById.get(t.category_id) : undefined;
-      const loan = loanKind(t, k);
-      const id = loan ? `loan:${loan.key}` : `cat:${t.category_id ?? 'none'}`;
+      let loan = loanKind(t, k);
+      // You made your own category for this kind of loan (e.g. "Auto Loan"): use it.
+      const own = loan && ownLoanCategory(loan.key, data.categories);
+      if (own) loan = null;
+      const kk = own ?? k;
+      const id = loan ? `loan:${loan.key}` : `cat:${own ? own.id : (t.category_id ?? 'none')}`;
       let b = buckets.get(id);
       if (!b) {
         b = loan
           ? { label: loan.label, color: loan.color, group: 'fixed', txns: [] }
           : {
-              label: `${categoryEmoji(k)} ${k?.name ?? 'Uncategorized'}`,
-              color: k?.color ?? '#94A3B8',
-              group: k?.expense_type === 'fixed' ? 'fixed' : 'everyday',
+              label: `${categoryEmoji(kk)} ${kk?.name ?? 'Uncategorized'}`,
+              color: kk?.color ?? '#94A3B8',
+              group: kk?.expense_type === 'fixed' ? 'fixed' : 'everyday',
               txns: [],
             };
         buckets.set(id, b);
@@ -269,7 +283,7 @@ export default function Reports() {
     }
     return { nodes, links, members, total: Math.max(totalIn, totalOut) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows.length, totalIn, totalOut, account, category, range, c, data.incomes, data.txns]);
+  }, [rows.length, totalIn, totalOut, account, category, range, c, data.incomes, data.txns, data.categories]);
 
   const [flowSel, setFlowSel] = useState<string | null>(null);
   const [flowAll, setFlowAll] = useState(false);
