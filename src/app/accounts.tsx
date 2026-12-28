@@ -3,7 +3,8 @@ import { Alert, Platform, Pressable, Share, Switch, View } from 'react-native';
 
 import PlaidLink from '@/components/plaid-link';
 import { PlaidLinkSuccess } from '@/components/plaid-link.shared';
-import { Button, Card, Divider, ErrorText, Row, Screen, T } from '@/components/ui';
+import { Button, Card, Divider, ErrorText, Row, Screen, Segmented, T } from '@/components/ui';
+import { ThemeMode, useThemeMode } from '@/lib/theme-mode';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/lib/auth';
 import { fetchAccounts, fetchBankItems, rotateInviteCode, setAccountHidden, useQuery } from '@/lib/data';
@@ -91,6 +92,7 @@ export default function Accounts() {
 
   return (
     <Screen refreshing={loading} onRefresh={reload}>
+      <AppearanceCard />
       <Row style={{ gap: 12 }}>
         <View style={{ flex: 1 }}>
           <Button title="Connect a bank" onPress={() => startLink()} loading={busy === 'connect'} />
@@ -209,5 +211,24 @@ export default function Accounts() {
 
       {link && <PlaidLink linkToken={link.linkToken} onSuccess={onLinked} onExit={onLinkExit} />}
     </Screen>
+  );
+}
+
+/** Light, dark, or follow the phone. */
+function AppearanceCard() {
+  const { mode, setMode } = useThemeMode();
+  return (
+    <Card>
+      <T variant="heading">Appearance</T>
+      <Segmented<ThemeMode>
+        options={[
+          { value: 'system', label: '📱 System' },
+          { value: 'light', label: '☀️ Light' },
+          { value: 'dark', label: '🌙 Dark' },
+        ]}
+        value={mode}
+        onChange={setMode}
+      />
+    </Card>
   );
 }

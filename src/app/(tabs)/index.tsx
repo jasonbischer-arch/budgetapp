@@ -23,13 +23,14 @@ import {
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/lib/auth';
+import { useThemeMode } from '@/lib/theme-mode';
 import { Account, fetchGoals, fetchTransactions, Goal, setAccountRole, useQuery } from '@/lib/data';
 import { money, moneyWhole, shortDate, weekday } from '@/lib/format';
 import { spendingPower } from '@/lib/home';
 import { expenseBills, HouseholdData, toBillSchedule, useHouseholdData } from '@/lib/household-data';
 import { monthStart, spendingByCategory, totalsFor } from '@/lib/insights';
 import { addDays, daysBetween, dueDates, today } from '@/lib/schedule';
-import { billEmoji, categoryEmoji } from '@/lib/visuals';
+import { billEmoji, categoryEmoji, tint } from '@/lib/visuals';
 
 function greeting() {
   const h = new Date().getHours();
@@ -87,6 +88,7 @@ export function HomeView({
   reload: () => void;
 }) {
   const c = useTheme();
+  const theme = useThemeMode();
   const t = today();
 
   const visible = data.accounts.filter((a) => !a.hidden);
@@ -156,14 +158,24 @@ export function HomeView({
             {householdName ?? 'Home'}
           </T>
         </View>
-        <Pressable
-          onPress={() => router.push('/accounts')}
-          accessibilityRole="button"
-          accessibilityLabel="Banks and connections"
-          hitSlop={8}
-          style={({ pressed }) => [styles.pill, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
-          <T style={{ fontWeight: '600' }}>🏦 Banks</T>
-        </Pressable>
+        <Row style={{ gap: Spacing.sm }}>
+          <Pressable
+            onPress={() => theme.setMode(theme.scheme === 'dark' ? 'light' : 'dark')}
+            accessibilityRole="button"
+            accessibilityLabel={theme.scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            hitSlop={8}
+            style={({ pressed }) => [styles.round, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
+            <T style={{ fontSize: 17 }}>{theme.scheme === 'dark' ? '☀️' : '🌙'}</T>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/accounts')}
+            accessibilityRole="button"
+            accessibilityLabel="Banks and settings"
+            hitSlop={8}
+            style={({ pressed }) => [styles.pill, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.6 : 1 }]}>
+            <T style={{ fontWeight: '700' }}>🏦 Banks</T>
+          </Pressable>
+        </Row>
       </Row>
       <ErrorText message={error} />
 
@@ -239,8 +251,8 @@ export function HomeView({
               {power.toSpend < 0 ? ` That's ${money(-power.toSpend)} short before payday.` : ''}
             </T>
             {power.billsAccount && (
-              <View style={[styles.note, { backgroundColor: power.billsShort > 0 ? c.warningSoft : c.primarySoft }]}>
-                <T variant="small" color={power.billsShort > 0 ? c.warning : c.primary} style={{ fontWeight: '700' }}>
+              <View style={[styles.note, { backgroundColor: power.billsShort > 0 ? c.warningSoft : tint(c.positive, 0.12) }]}>
+                <T variant="small" color={power.billsShort > 0 ? c.warning : c.positive} style={{ fontWeight: '700' }}>
                   {power.billsShort > 0
                     ? `⚠️ ${power.billsAccount.name} is ${money(power.billsShort)} short for the ${money(power.billsTotal)} in bills due before payday`
                     : `✓ ${power.billsAccount.name} covers the ${money(power.billsTotal)} in bills due before payday`}
@@ -495,6 +507,14 @@ function Goals({ goals }: { goals: Goal[] }) {
 
 const styles = StyleSheet.create({
   pill: { borderWidth: StyleSheet.hairlineWidth, borderRadius: Radius.pill, paddingHorizontal: 14, paddingVertical: 8 },
+  round: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.pill,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   heroLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
   heroValue: { fontSize: 44, fontWeight: '800', fontVariant: ['tabular-nums'] },
   heroDivider: { height: StyleSheet.hairlineWidth, opacity: 0.4, marginVertical: Spacing.sm },

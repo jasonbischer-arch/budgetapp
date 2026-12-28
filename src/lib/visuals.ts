@@ -93,17 +93,17 @@ export function billEmoji(
 
 /** Net worth groups: color and emoji (colors validated together for contrast). */
 export const GROUP_STYLE: Record<string, { emoji: string; color: string }> = {
-  cash: { emoji: '💵', color: '#2A78D6' },
-  investment: { emoji: '📈', color: '#1BAF7A' },
-  home: { emoji: '🏠', color: '#6250D6' },
-  vehicle: { emoji: '🚗', color: '#EDA100' },
-  other: { emoji: '💎', color: '#E87BA4' },
-  mortgage: { emoji: '🏠', color: '#6250D6' },
-  auto_loan: { emoji: '🚗', color: '#EDA100' },
-  student_loan: { emoji: '🎓', color: '#1BAF7A' },
-  credit_card: { emoji: '💳', color: '#E34948' },
-  loan: { emoji: '🏦', color: '#2A78D6' },
-  debt: { emoji: '🧾', color: '#E87BA4' },
+  cash: { emoji: '💵', color: '#10B981' },
+  investment: { emoji: '📈', color: '#3B82F6' },
+  home: { emoji: '🏠', color: '#8B5CF6' },
+  vehicle: { emoji: '🚗', color: '#F59E0B' },
+  other: { emoji: '💎', color: '#EC4899' },
+  mortgage: { emoji: '🏠', color: '#8B5CF6' },
+  auto_loan: { emoji: '🚗', color: '#F59E0B' },
+  student_loan: { emoji: '🎓', color: '#14B8A6' },
+  credit_card: { emoji: '💳', color: '#F43F5E' },
+  loan: { emoji: '🏦', color: '#6366F1' },
+  debt: { emoji: '🧾', color: '#EC4899' },
 };
 
 /** A light tint of a hex color for backgrounds (e.g. '#2A78D6' -> rgba(...,0.12)). */

@@ -62,8 +62,8 @@ export function T({
 }: TextProps & { variant?: Variant; color?: string }) {
   const c = useTheme();
   const base = {
-    title: { fontSize: 28, fontWeight: '700' as const, color: c.text },
-    heading: { fontSize: 17, fontWeight: '600' as const, color: c.text },
+    title: { fontSize: 30, fontWeight: '800' as const, color: c.text, letterSpacing: -0.6 },
+    heading: { fontSize: 17, fontWeight: '700' as const, color: c.text, letterSpacing: -0.2 },
     body: { fontSize: 15, color: c.text },
     muted: { fontSize: 14, color: c.textSecondary },
     small: { fontSize: 12, color: c.textSecondary },
@@ -81,7 +81,7 @@ export function Card({ children, style }: { children: ReactNode; style?: ViewSty
         {
           backgroundColor: c.card,
           borderColor: c.border,
-          boxShadow: `0 1px 2px ${c.shadow}, 0 6px 16px ${c.shadow}`,
+          boxShadow: `0 1px 2px ${c.shadow}, 0 8px 28px ${c.shadow}`,
         },
         style,
       ]}>
@@ -103,12 +103,22 @@ export function SectionHeader({
   const c = useTheme();
   return (
     <Row style={{ justifyContent: 'space-between', marginTop: Spacing.sm, marginBottom: -Spacing.xs }}>
-      <Text style={{ color: c.textSecondary, fontSize: 12, fontWeight: '700', letterSpacing: 0.8 }}>
-        {title.toUpperCase()}
+      <Text style={{ color: c.text, fontSize: 18, fontWeight: '800', letterSpacing: -0.3, flexShrink: 1 }} numberOfLines={1}>
+        {title}
       </Text>
       {action && onAction && (
-        <Pressable onPress={onAction} hitSlop={10}>
-          <Text style={{ color: c.primary, fontSize: 14, fontWeight: '600' }}>{action}</Text>
+        <Pressable
+          onPress={onAction}
+          hitSlop={10}
+          accessibilityRole="button"
+          style={({ pressed }) => ({
+            backgroundColor: c.primarySoft,
+            borderRadius: Radius.pill,
+            paddingHorizontal: 12,
+            paddingVertical: 5,
+            opacity: pressed ? 0.7 : 1,
+          })}>
+          <Text style={{ color: c.primary, fontSize: 13, fontWeight: '700' }}>{action}</Text>
         </Pressable>
       )}
     </Row>
@@ -138,7 +148,7 @@ export function Segmented<V extends string>({
             onPress={() => onChange(o.value)}
             style={[
               styles.segment,
-              selected && { backgroundColor: c.card, boxShadow: `0 1px 3px ${c.shadow}` },
+              selected && { backgroundColor: c.card, boxShadow: `0 1px 2px ${c.shadow}, 0 2px 8px ${c.shadow}` },
             ]}>
             <Text
               numberOfLines={1}
@@ -184,7 +194,7 @@ export function Stat({
         flex: 1,
         gap: 2,
         padding: Spacing.md,
-        ...(accent ? { backgroundColor: tint(accent, 0.1), borderColor: tint(accent, 0.25) } : null),
+        ...(accent ? { backgroundColor: tint(accent, 0.12), borderColor: tint(accent, 0.22) } : null),
         ...style,
       }}>
       <T variant="small">
@@ -243,8 +253,8 @@ export function IconBubble({ emoji, color, size = 36 }: { emoji: string; color: 
       style={{
         width: size,
         height: size,
-        borderRadius: size / 2,
-        backgroundColor: tint(color, 0.16),
+        borderRadius: size * 0.32,
+        backgroundColor: tint(color, 0.18),
         alignItems: 'center',
         justifyContent: 'center',
       }}
@@ -366,7 +376,7 @@ export function Button({
   disabled?: boolean;
 }) {
   const c = useTheme();
-  const bg = kind === 'primary' ? c.primary : 'transparent';
+  const bg = kind === 'primary' ? c.primary : kind === 'danger' ? 'transparent' : c.primarySoft;
   const fg = kind === 'primary' ? c.primaryText : kind === 'danger' ? c.negative : c.primary;
   return (
     <Pressable
@@ -375,13 +385,13 @@ export function Button({
       disabled={disabled || loading}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: bg, borderColor: kind === 'primary' ? bg : c.border },
+        { backgroundColor: bg, borderColor: kind === 'danger' ? c.border : bg },
         (pressed || disabled) && { opacity: 0.6 },
       ]}>
       {loading ? (
         <ActivityIndicator color={fg} />
       ) : (
-        <Text style={{ color: fg, fontWeight: '600', fontSize: 15 }}>{title}</Text>
+        <Text style={{ color: fg, fontWeight: '700', fontSize: 15 }}>{title}</Text>
       )}
     </Pressable>
   );
@@ -395,7 +405,7 @@ export function Input(props: TextInputProps) {
       {...props}
       style={[
         styles.input,
-        { color: c.text, borderColor: c.border, backgroundColor: c.card },
+        { color: c.text, borderColor: c.border, backgroundColor: c.cardAlt },
         props.style,
       ]}
     />
@@ -435,16 +445,17 @@ const styles = StyleSheet.create({
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
     padding: Spacing.lg,
+    paddingBottom: Spacing.xxl,
     gap: Spacing.lg,
   },
-  segmented: { flexDirection: 'row', borderRadius: Radius.md, padding: 3, gap: 2 },
+  segmented: { flexDirection: 'row', borderRadius: Radius.pill, padding: 4, gap: 2 },
   segment: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
+    paddingVertical: 9,
     paddingHorizontal: 4,
-    borderRadius: Radius.sm + 2,
+    borderRadius: Radius.pill,
   },
   card: {
     borderRadius: Radius.lg,
@@ -453,7 +464,7 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   button: {
-    minHeight: 46,
+    minHeight: 48,
     borderRadius: Radius.md,
     borderWidth: 1,
     paddingHorizontal: Spacing.lg,
@@ -467,7 +478,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.md,
     fontSize: 16,
   },
-  track: { height: 8, borderRadius: 4 },
+  track: { height: 8, borderRadius: 4, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
 });
 
