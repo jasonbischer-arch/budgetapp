@@ -83,17 +83,19 @@ export function SankeyChart({
   // A box that's gone (filters changed) isn't highlighted.
   const selected = picked && nodes.some((n) => n.id === picked) ? picked : null;
 
-  const fs = compact ? 10.5 : 12;
-  const minH = compact ? 24 : 26;
-  const gap = compact ? 4 : 6;
+  const fs = compact ? 10.5 : 11.5;
+  // Small boxes get a one-line label ("Shopping $455 (3%)"), so they can be short.
+  const minH = compact ? 24 : 17;
+  const gap = compact ? 4 : 3;
   const busiest = Math.max(1, ...[0, 1, 2, 3, 4].map((col) => nodes.filter((n) => n.column === col).length));
   // Fit the screen (about 70% of the window), with room for every label
   // plus enough left over for the flows to read.
   const base = busiest * (minH + gap);
-  const h = Math.round(Math.min(Math.max(win.height * 0.7, base + 140), base * 1.7));
+  // About 80% of the window, so it fits a laptop screen, but never cramped.
+  const h = Math.round(Math.min(Math.max(win.height * 0.8, base + 120), base * 1.8));
   const nodeWidth = compact ? 10 : 12;
   // Last column's labels go to the right of its boxes; reserve room for them.
-  const labelW = compact ? Math.min(150, width * 0.4) : Math.min(220, width * 0.22);
+  const labelW = compact ? Math.min(150, width * 0.4) : Math.min(250, width * 0.22);
   const lastX = Math.max(0, width - labelW - nodeWidth);
   const L =
     width > 0
@@ -144,7 +146,7 @@ export function SankeyChart({
             const amount = `${fmt(n.value)}${compact ? '' : ` (${pct(n.value)})`}`;
             const lines = two
               ? [...wrap(n.label, chars, Math.min(3, fitLines - 1)), clip(amount, chars)]
-              : [clip(`${n.label} ${fmt(n.value)}`, chars)];
+              : [clip(`${n.label}  ${moneyWhole(n.value)}${compact ? '' : ` (${pct(n.value)})`}`, chars)];
             const top = mid - (lines.length * lh) / 2 - 1;
             return (
               <G
