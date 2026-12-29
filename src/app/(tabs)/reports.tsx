@@ -258,8 +258,8 @@ export default function Reports() {
       .sort((a, b) => b.amount - a.amount);
     for (const g of ['fixed', 'everyday'] as const) {
       const mine = all.filter((x) => x.group === g);
-      const top = mine.slice(0, 9);
-      const restList = mine.slice(9);
+      const top = mine.slice(0, 6);
+      const restList = mine.slice(6);
       const rest = restList.reduce((s2, x) => s2 + x.amount, 0);
       const gTotal = mine.reduce((s2, x) => s2 + x.amount, 0);
       if (gTotal > 0) links.push({ source: 'income', target: g, value: gTotal });
@@ -537,6 +537,7 @@ export default function Reports() {
           {totalIn + totalOut > 0 ? (
             <SankeyChart
               selected={flowSel}
+              hub="income"
               nodes={flow.nodes}
               links={flow.links}
               total={flow.total}

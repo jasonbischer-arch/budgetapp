@@ -44,8 +44,13 @@ export function layoutSankey(opts: {
   height: number;
   nodeWidth?: number;
   gap?: number;
+  /** Boxes are at least this tall (room for a label), even for small amounts. */
+  minNodeHeight?: number;
+  /** Where the last column's boxes sit (leaves room for labels to their right). */
+  lastColumnX?: number;
 }) {
   const { width, height } = opts;
+  const minH = opts.minNodeHeight ?? 0;
   const nodeWidth = opts.nodeWidth ?? 14;
   const gap = opts.gap ?? 10;
   const links = opts.links.filter((l) => l.value > 0.005);
@@ -58,20 +63,32 @@ export function layoutSankey(opts: {
   const value = (id: string) => Math.max(inflow.get(id) ?? 0, outflow.get(id) ?? 0);
   const nodes = opts.nodes.filter((n) => value(n.id) > 0.005);
   const columns = Math.max(...nodes.map((n) => n.column)) + 1;
-  // One scale for every column: the fullest column (values + gaps) fits the height.
+  // One scale for every column: the fullest column (values + gaps + the
+  // boxes held at the minimum height) fits the height.
   let scale = Infinity;
   for (let c = 0; c < columns; c++) {
     const col = nodes.filter((n) => n.column === c);
-    const total = col.reduce((s, n) => s + value(n.id), 0);
-    if (total > 0) scale = Math.min(scale, (height - gap * (col.length - 1)) / total);
+    const room = height - gap * (col.length - 1);
+    let k = col.reduce((s, n) => s + value(n.id), 0);
+    if (k <= 0) continue;
+    let sc = room / k;
+    for (let i = 0; i < 4 && minH > 0; i++) {
+      const small = col.filter((n) => value(n.id) * sc < minH);
+      const big = col.reduce((s, n) => s + (value(n.id) * sc < minH ? 0 : value(n.id)), 0);
+      if (!small.length || big <= 0) break;
+      sc = Math.max(0, room - small.length * minH) / big;
+      k = big;
+    }
+    scale = Math.min(scale, sc);
   }
   if (!Number.isFinite(scale)) scale = 0;
-  const colX = (c: number) => (columns === 1 ? 0 : (c * (width - nodeWidth)) / (columns - 1));
+  const lastX = opts.lastColumnX ?? width - nodeWidth;
+  const colX = (c: number) => (columns === 1 ? 0 : (c * lastX) / (columns - 1));
   const placed: PlacedNode[] = [];
   for (let c = 0; c < columns; c++) {
     let y = 0;
     for (const n of nodes.filter((x) => x.column === c)) {
-      const h = value(n.id) * scale;
+      const h = Math.max(minH, value(n.id) * scale);
       placed.push({ ...n, value: value(n.id), x: colX(c), y, height: h });
       y += h + gap;
     }
@@ -93,7 +110,9 @@ export function layoutSankey(opts: {
     outY.set(s.id, y0 + thickness);
     return { ...l, y0, y1: 0, thickness, x0: s.x + nodeWidth, x1: t.x, color0: s.color, color1: t.color };
   });
-  for (const l of [...out].sort((a, b) => order.get(a.target)! - order.get(b.target)! || order.get(a.source)! - order.get(b.source)!)) {
+  for (const l of [...out].sort(
+    (a, b) => order.get(a.target)! - order.get(b.target)! || order.get(a.source)! - order.get(b.source)!,
+  )) {
     l.y1 = inY.get(l.target)!;
     inY.set(l.target, l.y1 + l.thickness);
     placedLinks.push(l);
