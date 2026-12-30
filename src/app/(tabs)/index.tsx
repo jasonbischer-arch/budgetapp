@@ -13,7 +13,6 @@ import {
   ErrorText,
   GradientCard,
   IconBubble,
-  MeterRow,
   ProgressBar,
   Row,
   Screen,
@@ -36,11 +35,13 @@ import {
   useQuery,
 } from '@/lib/data';
 import { MonthReviewCard } from '@/components/month-review';
+import { MonthBudgetCard } from '@/components/month-budget-card';
+import { monthBudget } from '@/lib/month-budget';
 import { ReviewQueue } from '@/components/review-queue';
 import { money, moneyWhole, shortDate, weekday } from '@/lib/format';
 import { spendingPower } from '@/lib/home';
 import { expenseBills, HouseholdData, isRecurringBill, toBillSchedule, useHouseholdData } from '@/lib/household-data';
-import { monthInReview, monthStart, spendingByCategory, totalsFor } from '@/lib/insights';
+import { monthInReview, monthStart } from '@/lib/insights';
 import { addDays, daysBetween, dueDates, monthlyAmount, today } from '@/lib/schedule';
 import { billEmoji, categoryEmoji, tint } from '@/lib/visuals';
 
@@ -168,16 +169,15 @@ export function HomeView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, billSchedules]);
 
-  // This month: spent vs budget.
-  const month = new Set([monthStart(new Date())]);
-  const totals = totalsFor(data.flows, month);
-  const byCat = spendingByCategory(data.flows, month);
+  // This month vs budget.
   const catById = new Map(data.categories.map((x) => [x.id, x]));
   const fixedMonthly = billSchedules.reduce((s, b) => s + monthlyAmount(b.frequency, b.amount ?? 0), 0);
-  const budgets = data.categories
-    .filter((k) => k.kind === 'expense' && k.monthly_budget != null)
-    .reduce((s, k) => s + (k.monthly_budget ?? 0), 0);
-  const plannedMonth = fixedMonthly + budgets;
+  const monthPlan = monthBudget({
+    rows: data.flows,
+    categories: data.categories,
+    fixedPlanned: fixedMonthly,
+    today: new Date(),
+  });
 
   // Upcoming bills (next 30 days).
   const upcoming = billSchedules
@@ -381,46 +381,8 @@ export function HomeView({
               })}
             </Card>
 
-            {/* This month */}
-            <SectionHeader title="Spending this month" action="Reports" onAction={() => router.push('/reports')} />
-            <Card>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <T variant="heading">{money(totals.spent)} spent</T>
-                <T variant="small">{money(totals.income)} came in</T>
-              </Row>
-              {plannedMonth > 0 && (
-                <>
-                  <ProgressBar
-                    value={totals.spent / plannedMonth}
-                    color={totals.spent > plannedMonth ? c.negative : c.spend}
-                  />
-                  <T variant="small">
-                    {totals.spent <= plannedMonth
-                      ? `${money(plannedMonth - totals.spent)} left of your ${money(plannedMonth)} monthly budget (bills + categories)`
-                      : `${money(totals.spent - plannedMonth)} over your ${money(plannedMonth)} monthly budget`}
-                  </T>
-                </>
-              )}
-              {byCat.slice(0, 4).map(({ categoryId, amount }) => {
-                const cat = categoryId ? catById.get(categoryId) : undefined;
-                return (
-                  <MeterRow
-                    key={categoryId ?? 'none'}
-                    label={cat?.name ?? 'Uncategorized'}
-                    icon={categoryEmoji(cat)}
-                    color={cat?.color}
-                    value={amount}
-                    max={byCat[0].amount}
-                    limit={cat?.monthly_budget ?? null}
-                    figure={money(amount)}
-                    onPress={() =>
-                      router.push({ pathname: '/category/[id]', params: { id: categoryId ?? 'none', months: '1' } })
-                    }
-                  />
-                );
-              })}
-              <Button title="Budget" kind="secondary" onPress={() => router.push('/budget')} />
-            </Card>
+            {/* This month vs budget */}
+            <MonthBudgetCard mb={monthPlan} categories={data.categories} />
           </>
           <>
             {/* Recurring bills */}
